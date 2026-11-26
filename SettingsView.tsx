@@ -706,10 +706,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       const parsed = parseFactoryBOMExcel(data, manualName, file.name, allowedPartCodes);
 
                       if (parsed.acceptedCount > 0) {
+                        const partUnitMap = new Map(
+                          currentParts.map((p) => [p.code.trim().toLowerCase(), p.unit])
+                        );
                         const bom: ModelBOM = {
                           id: 'bom-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
                           name: parsed.modelName,
-                          items: parsed.items,
+                          items: parsed.items.map((item) => ({
+                            ...item,
+                            unit: partUnitMap.get(item.partCode.trim().toLowerCase()) || item.unit,
+                          })),
                           createdAt: new Date().toISOString(),
                         };
                         storageService.saveModelBOM(bom);
@@ -1248,21 +1254,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           i.partCode.toLowerCase().includes(bomItemSearchTerm.toLowerCase()) ||
                           i.partName.toLowerCase().includes(bomItemSearchTerm.toLowerCase())
                       )
-                      .map((item, idx) => (
-                        <tr key={idx} className="hover:bg-pink-50/40 transition-colors">
-                          <td className="p-3 text-center font-semibold text-slate-400">{idx + 1}</td>
-                          <td className="p-3 font-mono font-bold text-pink-700">{item.partCode}</td>
-                          <td className="p-3 text-slate-700 font-medium">{item.partName}</td>
-                          <td className="p-3 text-right font-mono font-black text-slate-900">
-                            {item.quantity.toLocaleString('vi-VN', { maximumFractionDigits: 4 })}
-                          </td>
-                          <td className="p-3 text-center">
-                            <span className="inline-block px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[11px] font-semibold">
-                              {item.unit || 'Cái'}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
+                      .map((item, idx) => {
+                        const sysPart = storageService.getPartByCode(item.partCode);
+                        const resolvedUnit = sysPart?.unit || item.unit || 'Cái';
+                        return (
+                          <tr key={idx} className="hover:bg-pink-50/40 transition-colors">
+                            <td className="p-3 text-center font-semibold text-slate-400">{idx + 1}</td>
+                            <td className="p-3 font-mono font-bold text-pink-700">{item.partCode}</td>
+                            <td className="p-3 text-slate-700 font-medium">{item.partName}</td>
+                            <td className="p-3 text-right font-mono font-black text-slate-900">
+                              {item.quantity.toLocaleString('vi-VN', { maximumFractionDigits: 4 })}
+                            </td>
+                            <td className="p-3 text-center">
+                              <span className="inline-block px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[11px] font-semibold">
+                                {resolvedUnit}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
                   </tbody>
                 </table>
               </div>

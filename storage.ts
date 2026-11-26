@@ -3465,10 +3465,14 @@ export const storageService = {
 
   importModelBOMFromRows(rawRows: any[], modelName: string, allowedPartCodes?: string[]): { added: number; name: string; skippedUnmatched?: number } {
     const items: ModelBOMItem[] = [];
+    const catalogParts = this.getParts();
+    const partUnitMap = new Map<string, string>(
+      catalogParts.map((p) => [p.code.trim().toLowerCase(), p.unit || ''])
+    );
     const allowedSet: Set<string> | null =
       allowedPartCodes && allowedPartCodes.length > 0
         ? new Set(allowedPartCodes.map((code) => code.trim().toLowerCase()))
-        : new Set(this.getParts().map((p) => p.code.trim().toLowerCase()));
+        : new Set(catalogParts.map((p) => p.code.trim().toLowerCase()));
 
     let skippedUnmatched = 0;
 
@@ -3543,7 +3547,7 @@ export const storageService = {
         partCode: itemCode,
         partName: itemName || itemCode,
         quantity: Math.max(0, quantity),
-        unit: unit || 'Cái'
+        unit: partUnitMap.get(lowerCode) || unit || 'Cái'
       });
     });
 
@@ -6035,6 +6039,7 @@ export const storageService = {
       );
 
       if (!existing) {
+        const sysPart = this.getPartByCode(pCode);
         queue.unshift({
           id: 'kit-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
           voucherCode: vCode,
@@ -6042,7 +6047,7 @@ export const storageService = {
           sourceBin: item.fifoLocation || 'Kho chính',
           partCode: pCode,
           partName: item.partName || pCode,
-          unit: item.unit || 'Cái',
+          unit: sysPart?.unit || item.unit || 'Cái',
           rawQuantity: exportedQty,
           kittedQuantity: 0,
           scrapQuantity: 0,
@@ -6462,10 +6467,11 @@ export const storageService = {
           if (exportedQty >= requiredQty) status = 'COMPLETED';
           else if (exportedQty > 0) status = 'PARTIAL';
 
+          const sysPart = this.getPartByCode(pCode);
           const itemObj: BomExportVoucherItem = {
             partCode: pCode,
             partName: bItem.partName || (tx ? tx.partName : ''),
-            unit: bItem.unit || (tx ? tx.unit : 'Cái'),
+            unit: sysPart?.unit || (tx ? tx.unit : '') || bItem.unit || 'Cái',
             bomQtyPerSet: Number(bItem.quantity) || 0,
             requiredQty,
             exportedQty,

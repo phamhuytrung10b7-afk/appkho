@@ -230,6 +230,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
         const rem = item.remainingQty ?? Math.max(0, req - exp);
         const sysPart = storageService.getPartByCode(item.partCode) || parts.find((p) => p.code.toLowerCase() === item.partCode.toLowerCase());
         const totalStock = sysPart ? sysPart.currentStock : 0;
+        const resolvedUnit = sysPart?.unit || item.unit || 'Cái';
 
         totalReq += req;
         totalExp += exp;
@@ -244,7 +245,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
           idx + 1,
           item.partCode,
           item.partName + (item.isExtraConsumable ? ` [Tiêu hao thêm${item.extraNote ? `: ${item.extraNote}` : ''}]` : ''),
-          item.unit,
+          resolvedUnit,
           item.isExtraConsumable ? 'Tiêu hao thêm' : item.bomQtyPerSet,
           req,
           exp,
@@ -670,7 +671,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
                     rowKey,
                     partCode: item.partCode,
                     partName: item.partName,
-                    unit: item.unit,
+                    unit: sysPart?.unit || item.unit || 'Cái',
                     bomQtyPerSet: item.quantity,
                     requiredQty,
                     currentStock,
@@ -703,7 +704,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
                     rowKey,
                     partCode: item.partCode,
                     partName: item.partName,
-                    unit: item.unit,
+                    unit: sysPart?.unit || item.unit || 'Cái',
                     bomQtyPerSet: item.bomQtyPerSet,
                     requiredQty,
                     currentStock,
@@ -738,7 +739,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
                 rowKey,
                 partCode: ex.partCode,
                 partName: ex.partName,
-                unit: ex.unit,
+                unit: sysPart?.unit || ex.unit || 'Cái',
                 bomQtyPerSet: 0,
                 requiredQty,
                 currentStock,
@@ -982,6 +983,8 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
 
             const updatedItems = selectedBackorderVoucher.items.map((item) => {
               const match = checkedItems.find((ci) => ci.partCode === item.partCode);
+              const catalogPart = parts.find((p) => p.code.toLowerCase() === item.partCode.toLowerCase());
+              const resolvedUnit = match?.unit || catalogPart?.unit || item.unit || 'Cái';
               const requiredQty = item.requiredQty ?? (item.bomQtyPerSet * (selectedBackorderVoucher.modelQty || 1));
               const oldExported = item.exportedQty ?? item.totalQtyOut ?? 0;
 
@@ -989,6 +992,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
                 const remaining = item.remainingQty ?? Math.max(0, requiredQty - oldExported);
                 return {
                   ...item,
+                  unit: resolvedUnit,
                   requiredQty,
                   exportedQty: oldExported,
                   remainingQty: remaining,
@@ -1040,6 +1044,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
 
               return {
                 ...item,
+                unit: resolvedUnit,
                 requiredQty,
                 exportedQty: newExported,
                 remainingQty: newRemaining,
@@ -2449,6 +2454,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
                       const rem = item.remainingQty ?? Math.max(0, req - exp);
                       const sysPart = storageService.getPartByCode(item.partCode) || parts.find((p) => p.code.toLowerCase() === item.partCode.toLowerCase());
                       const totalStock = sysPart ? sysPart.currentStock : 0;
+                      const resolvedUnit = sysPart?.unit || item.unit || 'Cái';
 
                       return (
                         <tr key={idx} className="hover:bg-slate-50 transition-colors">
@@ -2471,7 +2477,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
                               </span>
                             )}
                           </td>
-                          <td className="p-3 text-center text-slate-600">{item.unit}</td>
+                          <td className="p-3 text-center text-slate-600">{resolvedUnit}</td>
                           <td className="p-3 text-right font-medium text-slate-600">
                             {item.isExtraConsumable ? (
                               <span className="text-purple-600 font-bold italic">Tiêu hao</span>
@@ -2584,12 +2590,13 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
                               const rem = item.remainingQty ?? Math.max(0, req - exp);
                               const sysPart = storageService.getPartByCode(item.partCode) || parts.find((p) => p.code.toLowerCase() === item.partCode.toLowerCase());
                               const totalStock = sysPart ? sysPart.currentStock : 0;
+                              const resolvedUnit = sysPart?.unit || item.unit || 'Cái';
                               return `
                                 <tr style="border-bottom: 1px solid #e2e8f0; ${idx % 2 === 1 ? 'background-color: #f8fafc;' : ''}">
                                   <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; font-weight: bold;">${idx + 1}</td>
                                   <td style="border: 1px solid #cbd5e1; padding: 6px; font-family: monospace; font-weight: bold; color: #1d4ed8;">${item.partCode}</td>
                                   <td style="border: 1px solid #cbd5e1; padding: 6px; font-weight: 600;">${item.partName} ${item.isExtraConsumable ? `<span style="font-size: 9px; padding: 1px 4px; background-color: #f3e8ff; color: #7e22ce; border-radius: 4px; font-weight: bold; margin-left: 4px;">Tiêu hao</span>` : ''}</td>
-                                  <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${item.unit}</td>
+                                  <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${resolvedUnit}</td>
                                   <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: right;">${item.isExtraConsumable ? '<span style="color: #7e22ce; font-style: italic;">Tiêu hao</span>' : item.bomQtyPerSet}</td>
                                   <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: right; font-weight: bold;">${req.toLocaleString('vi-VN')}</td>
                                   <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: right; font-weight: bold; color: #15803d; background-color: #f0fdf4;">${exp.toLocaleString('vi-VN')}</td>
