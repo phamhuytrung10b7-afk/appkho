@@ -1002,6 +1002,46 @@ export const supabaseRelationalStore = {
   },
 
   /**
+   * Fetches ALL recent transactions since `startDate` with automatic 1000-row pagination
+   * so large BOM exports (130+ lines each) are never truncated by row limits during reconciliation.
+   */
+  async selectRecentTransactions(startDate: string, maxRows: number = 5000): Promise<Transaction[] | null> {
+    try {
+      const { client, isConfigured } = getActiveSupabaseClient();
+      if (!isConfigured || !client) return null;
+
+      const columns =
+        'id, part_id, part_code, part_name, unit, type, quantity, date, person, location_id, production_order, reason_or_purpose, notes, stock_before, stock_after, created_at';
+      const result: Transaction[] = [];
+      const pageSize = 1000;
+      let page = 0;
+
+      while (result.length < maxRows) {
+        const { data, error } = await client
+          .from('transactions')
+          .select(columns)
+          .gte('date', startDate)
+          .order('date', { ascending: false })
+          .range(page * pageSize, (page + 1) * pageSize - 1);
+
+        if (error) {
+          logSupabaseError('selectRecentTransactions', error);
+          return page === 0 ? null : result;
+        }
+        if (!data || data.length === 0) break;
+        result.push(...data.map(mapSupabaseRowToTransaction));
+        if (data.length < pageSize) break;
+        page++;
+      }
+
+      return result;
+    } catch (err) {
+      logSupabaseError('selectRecentTransactions catch', err);
+      return null;
+    }
+  },
+
+  /**
    * Truy vấn tinh gọn các cột bắt buộc cho Reconcile / BinCard History (Tuyệt đối không dùng SELECT * hay count: 'exact').
    * Kết hợp RAM TTL Cache (5 phút) để không kéo lại toàn bộ transaction ledger khi dữ liệu vừa được đọc gần đây.
    */

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { KittingQueueItem, AppSettings, BufferLocationMap, BufferPartItem } from './types';
+import { KittingQueueItem, AppSettings, BufferLocationMap, BufferPartItem, BomExportVoucher } from './types';
 import { storageService } from './storage';
 import { SearchableSelect, SelectOption } from './SearchableSelect';
 import { MasterKittingTag } from './masterExcelParser';
@@ -368,6 +368,15 @@ export const KittingView: React.FC<KittingViewProps> = ({
       }
     });
 
+    // Map active BOM vouchers by voucherCode so queue items with missing/generic title align cleanly
+    const activeBomByCode = new Map<string, BomExportVoucher>();
+    bomVouchers.forEach((v) => {
+      const codeKey = (v.voucherCode || '').trim().toLowerCase();
+      if (codeKey && v.status !== 'ROLLED_BACK' && !(v as any).isDeletedFromKitting) {
+        activeBomByCode.set(codeKey, v);
+      }
+    });
+
     // Consolidate ONLY active PENDING_KITTING items from queue by voucherCode + partCode
     const consolidatedMap = new Map<
       string,
@@ -379,7 +388,15 @@ export const KittingView: React.FC<KittingViewProps> = ({
       const vCode = (item.voucherCode || 'PHIẾU_XUẤT_LẺ').trim();
       if (excludedVoucherCodes.has(vCode.toLowerCase())) return;
 
-      const vTitle = (item.voucherTitle || '').trim().toLowerCase();
+      const matchedBom = activeBomByCode.get(vCode.toLowerCase());
+      const rawTitle = (item.voucherTitle || '').trim();
+      const isGenericTitle = !rawTitle || rawTitle.toLowerCase() === `phiếu xuất ${vCode.toLowerCase()}`;
+      const normalizedTitle =
+        matchedBom && isGenericTitle
+          ? `Model BOM: ${matchedBom.modelName}`
+          : rawTitle;
+
+      const vTitle = normalizedTitle.toLowerCase();
       const pCode = item.partCode.trim().toLowerCase();
       const groupKey = vCode === 'PHIẾU_XUẤT_LẺ' ? `phiếu_xuất_lẻ__${pCode}` : `${vCode.toLowerCase()}__${vTitle}__${pCode}`;
 
@@ -427,7 +444,7 @@ export const KittingView: React.FC<KittingViewProps> = ({
           ...item,
           voucherCode: vCode,
           voucherTitle:
-            item.voucherTitle ||
+            normalizedTitle ||
             (vCode === 'PHIẾU_XUẤT_LẺ'
               ? 'Linh kiện xuất lẻ (Chưa gán mã phiếu)'
               : `Phiếu xuất ${vCode}`),

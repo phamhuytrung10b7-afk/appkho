@@ -6239,47 +6239,77 @@ export const storageService = {
     return true;
   },
 
+  async flushBomAndKittingToCloud(): Promise<void> {
+    const vouchers = this.getBomExportVouchers();
+    const queue = this.getKittingQueue();
+    await Promise.all([
+      supabaseKeyStore.set(STORAGE_KEYS.BOM_VOUCHERS, vouchers).catch(() => false),
+      supabaseKeyStore.set(STORAGE_KEYS.KITTING_QUEUE, queue).catch(() => false),
+      this.flushWriteQueue().catch(() => {}),
+    ]);
+  },
+
+  async syncBomVoucherCodesFromCloud(): Promise<void> {
+    try {
+      await flushWriteQueueToSupabase().catch(() => {});
+      await Promise.race([
+        supabaseKeyStore.batchSyncAllKeys(
+          [
+            STORAGE_KEYS.BOM_VOUCHERS,
+            STORAGE_KEYS.DELETED_BOM_VOUCHER_CODES,
+            STORAGE_KEYS.KITTING_QUEUE,
+          ],
+          false
+        ),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ]);
+    } catch (_) {}
+  },
+
   /**
-   * KÍCH HOẠT THEO YÊU CẦU (ON-DEMAND): Đối soát & Bù phiếu xuất kho BOM & Kitting Queue từ transactions.
-   * Giới hạn phạm vi: chỉ quét các giao dịch xuất trong ngày/tuần hiện tại (mặc định 7 ngày gần nhất).
-   * Tự động tái lập các phiếu còn thiếu và đẩy đồng bộ ngay lên Supabase Cloud.
-   * TUYỆT ĐỐI KHÔNG TÁI LẬP CÁC PHIẾU ĐÃ BỊ NGƯỜI DÙNG XÓA HOẶC ROLLBACK!
+   * Đối soát & bù phiếu xuất kho BOM + Hàng chờ Bóc Tách từ danh sách transactions đã có trong RAM.
+   * - Tuyệt đối không tái tạo phiếu đã xóa hoặc rollback.
+   * - Tự động hợp nhất các phiếu bị tách mã do lỗi trước đây (vd: 002 ở Kitting + 003 tổng hợp ở Phiếu Xuất).
+   * - Không bao giờ tạo mã mới nếu mã `PXK-BOM-...` gốc từ transaction chưa tồn tại trong `vouchers`.
    */
-  async reconcileBomVouchersAndQueueFromTransactions(options?: { daysLimit?: number }): Promise<{
+  reconcileBomVouchersAndQueueInMemory(
+    txs: Transaction[],
+    options?: { daysLimit?: number }
+  ): {
     restoredVouchers: number;
     restoredQueueItems: number;
+    cleanedDuplicates: number;
     scannedCount: number;
     totalVouchersCount: number;
-  }> {
+    vouchersUpdated: boolean;
+    queueUpdated: boolean;
+    vouchers: BomExportVoucher[];
+    queue: KittingQueueItem[];
+  } {
     let restoredVouchers = 0;
     let restoredQueueItems = 0;
+    let cleanedDuplicates = 0;
 
-    // Giới hạn phạm vi ngày/tuần hiện tại (mặc định 7 ngày)
     const days = options?.daysLimit && options.daysLimit > 0 ? options.daysLimit : 7;
     const cutoffTime = Date.now() - days * 24 * 60 * 60 * 1000;
 
-    let txs = this.getTransactions();
-    // Nếu trong RAM chưa có, chỉ truy vấn các giao dịch trong phạm vi `daysLimit` ngày gần nhất (không bao giờ gọi selectAllTransactions)
-    if (!txs || txs.length === 0) {
-      try {
-        const recentTxs = await supabaseRelationalStore.selectTransactions({
-          startDate: new Date(cutoffTime).toISOString(),
-          limit: 200,
-        });
-        if (recentTxs && recentTxs.length > 0) {
-          txs = recentTxs;
-          inMemoryTransactions = recentTxs;
-        }
-      } catch (_) {}
-    }
-
-    if (!txs || txs.length === 0) {
-      return { restoredVouchers: 0, restoredQueueItems: 0, scannedCount: 0, totalVouchersCount: this.getBomExportVouchers().length };
-    }
-
-    const vouchers = this.getBomExportVouchers();
+    let vouchers = this.getBomExportVouchers();
     let queue = this.getKittingQueue();
     const modelBoms = this.getModelBOMs();
+
+    if (!txs || txs.length === 0) {
+      return {
+        restoredVouchers: 0,
+        restoredQueueItems: 0,
+        cleanedDuplicates: 0,
+        scannedCount: 0,
+        totalVouchersCount: vouchers.length,
+        vouchersUpdated: false,
+        queueUpdated: false,
+        vouchers,
+        queue,
+      };
+    }
 
     // 0. Xác định danh sách các mã phiếu đã bị Rollback hoặc đã bị người dùng XÓA để tuyệt đối không bao giờ tái tạo lại
     const deletedBomCodes = this.getDeletedBomVoucherCodes();
@@ -6292,7 +6322,6 @@ export const storageService = {
       if (v.status === 'ROLLED_BACK' || (v as any).isDeletedFromKitting) {
         rolledBackOrDeletedCodes.add(vCode);
       } else {
-        // Phiếu đang HOẠT ĐỘNG (chưa rollback) TUYỆT ĐỐI không bị xem là đã xóa
         rolledBackOrDeletedCodes.delete(vCode);
       }
     });
@@ -6314,6 +6343,7 @@ export const storageService = {
 
     // Dọn dẹp ngay các mục PENDING_KITTING mồ côi của những phiếu đã Rollback hoặc đã bị Xóa
     let queueUpdated = false;
+    let vouchersUpdated = false;
     const beforeLen = queue.length;
     queue = queue.filter((q) => {
       if (q.status === 'PENDING_KITTING' && q.voucherCode && rolledBackOrDeletedCodes.has(q.voucherCode.trim().toUpperCase())) {
@@ -6331,8 +6361,7 @@ export const storageService = {
       const tTime = new Date(t.date).getTime();
       if (!isNaN(tTime) && tTime < cutoffTime) return false;
 
-      // BỎ QUA HOÀN TOÀN nếu giao dịch này thuộc về bất kỳ phiếu nào đã bị Xóa hoặc Rollback
-      const pxkMatch = (t.notes || '').match(/(PXK-BOM-\d{8}-\d{3})/i);
+      const pxkMatch = (t.voucherCode || '').trim().match(/(PXK-BOM-\d{8}-\d{3})/i) || (t.notes || '').match(/(PXK-BOM-\d{8}-\d{3})/i);
       if (pxkMatch && rolledBackOrDeletedCodes.has(pxkMatch[1].toUpperCase())) {
         return false;
       }
@@ -6349,36 +6378,61 @@ export const storageService = {
       );
     });
 
-    // Gom nhóm giao dịch theo Mã phiếu rõ ràng hoặc theo (Model + Mốc giờ:phút xuất + Số bộ) để KHÔNG gộp nhầm các đợt xuất khác nhau trong cùng ngày
+    const getTxBomMeta = (tx: Transaction) => {
+      let modelName = (tx.productionOrder || '').trim().toUpperCase();
+      if (!modelName || !modelBoms.some((b) => b.name.trim().toUpperCase() === modelName)) {
+        const match = (tx.notes || '').match(/Model\s+([^\s(]+)/i);
+        if (match) modelName = match[1].trim().toUpperCase();
+      }
+      const isExtra =
+        (tx.notes || '').includes('[Tiêu hao thêm]') ||
+        (tx.reasonOrPurpose || '').includes('Tiêu hao thêm');
+      const qtyMatch = (tx.notes || '').match(/\((\d+)\s*bộ\)/i);
+      const parsedQty = qtyMatch ? parseInt(qtyMatch[1], 10) || 1 : null;
+      const pxkMatch =
+        (tx.voucherCode || '').trim().match(/(PXK-BOM-\d{8}-\d{3})/i) ||
+        (tx.notes || '').match(/(PXK-BOM-\d{8}-\d{3})/i);
+      const explicitCode = pxkMatch ? pxkMatch[1].toUpperCase() : undefined;
+      return { modelName, isExtra, parsedQty, explicitCode };
+    };
+
+    const explicitCodesInTxs = new Set<string>();
+    const txById = new Map<string, Transaction>();
+    bomTxs.forEach((tx) => {
+      if (tx.id) txById.set(tx.id, tx);
+      const { explicitCode } = getTxBomMeta(tx);
+      if (explicitCode) explicitCodesInTxs.add(explicitCode);
+    });
+
+    // Gom nhóm giao dịch theo (Mã phiếu + Tên Model) để 2 Model khác nhau trùng mã PXK không bao giờ bị nuốt vào nhau
     const groupMap = new Map<
       string,
-      { explicitCode?: string; modelName: string; date: string; person: string; modelQty: number; txs: Transaction[] }
+      {
+        explicitCode?: string;
+        modelName: string;
+        date: string;
+        person: string;
+        modelQty: number;
+        hasExplicitQty: boolean;
+        txs: Transaction[];
+      }
     >();
 
     for (const tx of bomTxs) {
-      let modelName = (tx.productionOrder || '').trim().toUpperCase();
-      if (!modelName || !modelBoms.some((b) => b.name.toUpperCase() === modelName)) {
-        const match = (tx.notes || '').match(/Model\s+([A-Z0-9]+)/i);
-        if (match) modelName = match[1].trim().toUpperCase();
-      }
-      if (!modelName) continue;
-
-      let modelQty = 1;
-      const qtyMatch = (tx.notes || '').match(/\((\d+)\s*bộ\)/i);
-      if (qtyMatch) {
-        modelQty = parseInt(qtyMatch[1], 10) || 1;
-      }
-
-      const pxkMatch = (tx.notes || '').match(/(PXK-BOM-\d{8}-\d{3})/i);
-      const explicitCode = pxkMatch ? pxkMatch[1].toUpperCase() : undefined;
-
       // Bỏ qua các giao dịch xuất bù (vì đã thuộc về phiếu gốc)
       if ((tx.notes || '').includes('Xuất bù Đợt') || (tx.reasonOrPurpose || '').includes('Xuất bù')) {
         continue;
       }
 
+      const { modelName, isExtra, parsedQty, explicitCode } = getTxBomMeta(tx);
+      if (!modelName) continue;
+
+      const modelQty = parsedQty || 1;
       const minuteKey = (tx.date || '').slice(0, 16); // YYYY-MM-DDTHH:mm
-      const groupKey = explicitCode ? `CODE__${explicitCode}` : `${modelName}__${minuteKey}__${modelQty}`;
+      // Khi có explicitCode, tách nhóm theo cả explicitCode + modelName để các Model khác nhau trùng mã vẫn tách phiếu độc lập
+      const groupKey = explicitCode
+        ? `CODE__${explicitCode}__${modelName}`
+        : `${modelName}__${minuteKey}__${modelQty}`;
 
       if (!groupMap.has(groupKey)) {
         groupMap.set(groupKey, {
@@ -6387,26 +6441,192 @@ export const storageService = {
           date: tx.date,
           person: tx.person || 'Sunhouse (Quản Trị Hệ Thống (Admin))',
           modelQty,
+          hasExplicitQty: parsedQty !== null && !isExtra,
           txs: [tx],
         });
       } else {
-        groupMap.get(groupKey)!.txs.push(tx);
+        const existingGroup = groupMap.get(groupKey)!;
+        existingGroup.txs.push(tx);
+        if (parsedQty !== null && !isExtra && !existingGroup.hasExplicitQty) {
+          existingGroup.modelQty = parsedQty;
+          existingGroup.hasExplicitQty = true;
+        }
+        if (tx.date && (!existingGroup.date || new Date(tx.date).getTime() < new Date(existingGroup.date).getTime())) {
+          existingGroup.date = tx.date;
+        }
+        if (!isExtra && tx.person) {
+          existingGroup.person = tx.person;
+        }
       }
     }
 
-    let vouchersUpdated = false;
+    // BƯỚC TỰ SỬA DỮ LIỆU TRÙNG MÃ (VD: 002 ở Queue + 003 tổng hợp ở Vouchers cho cùng 1 đợt xuất):
+    // Nếu có phiếu tổng hợp (vxk-<timestamp>-<model>-<qty>) có mã KHÔNG xuất hiện trong bất kỳ transaction nào,
+    // nhưng khớp 100% (Model + Số bộ + Thời điểm + SL xuất) với 1 explicitCode từ transactions chưa có voucher -> hợp nhất về đúng explicitCode gốc!
+    const syntheticDropCodes = new Set<string>();
+    vouchers.forEach((v) => {
+      const vCode = (v.voucherCode || '').trim().toUpperCase();
+      if (!vCode || v.status === 'ROLLED_BACK' || (v as any).isDeletedFromKitting) return;
+      const isSyntheticId = /^vxk-\d+-.+-\d+$/i.test(v.id || '');
+      if (!isSyntheticId || explicitCodesInTxs.has(vCode)) return;
+
+      const vTime = new Date(v.dateTime || v.createdAt || '').getTime();
+      for (const group of groupMap.values()) {
+        if (!group.explicitCode) continue;
+        if (rolledBackOrDeletedCodes.has(group.explicitCode)) continue;
+        const alreadyHasRealVoucher = vouchers.some(
+          (other) =>
+            other !== v &&
+            (other.voucherCode || '').trim().toUpperCase() === group.explicitCode &&
+            (other.modelName || '').trim().toUpperCase() === group.modelName
+        );
+        const gTime = new Date(group.date).getTime();
+        const groupTotalQty = Math.round(group.txs.reduce((s, t) => s + (Number(t.quantity) || 0), 0) * 1000) / 1000;
+        const vTotalQty = Math.round((Number(v.totalQtyOut) || 0) * 1000) / 1000;
+
+        if (
+          (v.modelName || '').trim().toUpperCase() === group.modelName &&
+          v.modelQty === group.modelQty &&
+          Math.abs(vTime - gTime) <= 5 * 60 * 1000 &&
+          Math.abs(vTotalQty - groupTotalQty) <= Math.max(0.5, groupTotalQty * 0.001)
+        ) {
+          if (alreadyHasRealVoucher) {
+            syntheticDropCodes.add(vCode);
+          } else {
+            syntheticDropCodes.add(vCode);
+            v.voucherCode = group.explicitCode;
+          }
+          vouchersUpdated = true;
+          cleanedDuplicates++;
+          break;
+        }
+      }
+    });
+
+    if (syntheticDropCodes.size > 0) {
+      const cleanedQueue = queue.filter((q) => {
+        if (q.status === 'PENDING_KITTING' && q.voucherCode && syntheticDropCodes.has(q.voucherCode.trim().toUpperCase())) {
+          return false;
+        }
+        return true;
+      });
+      if (cleanedQueue.length !== queue.length) {
+        queue = cleanedQueue;
+        queueUpdated = true;
+      }
+      // Deduplicate vouchers by voucherCode keeping the repaired one
+      const seenVCodes = new Set<string>();
+      vouchers = vouchers.filter((v) => {
+        const vc = (v.voucherCode || '').trim().toUpperCase();
+        if (!vc) return true;
+        if (seenVCodes.has(vc)) {
+          vouchersUpdated = true;
+          return false;
+        }
+        seenVCodes.add(vc);
+        return true;
+      });
+    }
+
+    // BƯỚC DỌN DẸP QUEUE BỊ NHIỄU CHÉO MODEL DO TRÙNG MÃ PXK (VD: giao dịch của SHA76623KL bị gắn nhầm vào phiếu 3569MT):
+    // Nếu 1 dòng PENDING_KITTING đang mang mã phiếu của Model A nhưng transactionId/transactionIds lại thuộc Model B -> tách/gỡ để cấp đúng phiếu riêng cho Model B!
+    const voucherModelByCode = new Map<string, string>();
+    vouchers.forEach((v) => {
+      const vc = (v.voucherCode || '').trim().toUpperCase();
+      const vm = (v.modelName || '').trim().toUpperCase();
+      if (vc && vm && v.status !== 'ROLLED_BACK' && !(v as any).isDeletedFromKitting) {
+        voucherModelByCode.set(vc, vm);
+      }
+    });
+
+    const disambiguatedQueue: KittingQueueItem[] = [];
+    for (const q of queue) {
+      if (q.status !== 'PENDING_KITTING' || !q.voucherCode) {
+        disambiguatedQueue.push(q);
+        continue;
+      }
+      const qCodeUpper = q.voucherCode.trim().toUpperCase();
+      const ownerModel = voucherModelByCode.get(qCodeUpper);
+      if (!ownerModel) {
+        disambiguatedQueue.push(q);
+        continue;
+      }
+
+      const rawIds = Array.from(
+        new Set([
+          ...(Array.isArray(q.transactionIds) ? q.transactionIds : []),
+          ...(q.transactionId ? [q.transactionId] : []),
+        ].filter(Boolean))
+      );
+
+      if (rawIds.length === 0) {
+        disambiguatedQueue.push(q);
+        continue;
+      }
+
+      const matchingIds: string[] = [];
+      let hasForeignModelTx = false;
+      for (const id of rawIds) {
+        const linkedTx = txById.get(id);
+        if (!linkedTx) {
+          matchingIds.push(id);
+          continue;
+        }
+        const { modelName: txModel } = getTxBomMeta(linkedTx);
+        if (txModel && txModel !== ownerModel) {
+          hasForeignModelTx = true;
+        } else {
+          matchingIds.push(id);
+        }
+      }
+
+      if (!hasForeignModelTx) {
+        disambiguatedQueue.push(q);
+      } else if (matchingIds.length === 0) {
+        // Toàn bộ dòng chờ này thực chất thuộc về Model khác (sẽ được bù lại đúng Model & mã phiếu mới ở bước sau)
+        queueUpdated = true;
+      } else {
+        // Bị gộp nhầm giao dịch của 2 Model cùng mã phiếu -> chỉ giữ lại phần thuộc về ownerModel
+        let recomputedQty = 0;
+        let earliestDate = q.createdAt;
+        matchingIds.forEach((id) => {
+          const lt = txById.get(id);
+          if (lt) {
+            recomputedQty += Number(lt.quantity) || 0;
+            if (lt.date && (!earliestDate || new Date(lt.date).getTime() < new Date(earliestDate).getTime())) {
+              earliestDate = lt.date;
+            }
+          }
+        });
+        disambiguatedQueue.push({
+          ...q,
+          transactionId: matchingIds[0],
+          transactionIds: matchingIds,
+          rawQuantity: recomputedQty > 0 ? Math.round(recomputedQty * 1000) / 1000 : q.rawQuantity,
+          createdAt: earliestDate,
+          batchCount: matchingIds.length,
+        });
+        queueUpdated = true;
+      }
+    }
+    queue = disambiguatedQueue;
 
     groupMap.forEach((group) => {
       const { explicitCode, modelName, date, person, modelQty, txs: groupTxs } = group;
       if (explicitCode && rolledBackOrDeletedCodes.has(explicitCode)) return;
 
-      const matchingBom = modelBoms.find((b) => b.name.toUpperCase() === modelName);
-      if (!matchingBom) return;
+      const matchingBom = modelBoms.find((b) => b.name.trim().toUpperCase() === modelName);
 
-      // Kiểm tra xem đợt xuất này đã có phiếu tương ứng chưa (khớp theo mã phiếu, hoặc khớp theo Model + số bộ + thời điểm gần nhau)
+      // Kiểm tra xem đợt xuất này đã có phiếu tương ứng chưa:
+      // - Nếu có explicitCode: khớp CẢ explicitCode LẪN modelName (tránh nhận nhầm phiếu của Model khác trùng mã)
+      // - Hoặc khớp theo (modelName + modelQty + mốc thời gian ±5 phút) nếu đã từng được cấp mã tách riêng ở lần đối soát trước
       const existingVoucher = vouchers.find((v) => {
-        if (explicitCode && v.voucherCode?.trim().toUpperCase() === explicitCode) return true;
-        if (v.modelName?.toUpperCase() !== modelName) return false;
+        const vCodeUpper = (v.voucherCode || '').trim().toUpperCase();
+        const vModelUpper = (v.modelName || '').trim().toUpperCase();
+        if (explicitCode && vCodeUpper === explicitCode && vModelUpper === modelName) {
+          return true;
+        }
+        if (vModelUpper !== modelName) return false;
         const vDate = v.dateTime || v.createdAt || '';
         if (!vDate.startsWith(date.slice(0, 10))) return false;
         const timeDiff = Math.abs(new Date(vDate).getTime() - new Date(date).getTime());
@@ -6421,20 +6641,24 @@ export const storageService = {
 
       if (!existingVoucher) {
         const dateFormatted = date.slice(0, 10).replace(/-/g, '');
-        const usedCodes = new Set<string>();
+        const usedVoucherCodes = new Set<string>();
         vouchers.forEach((v) => {
-          if (v.voucherCode) usedCodes.add(v.voucherCode.trim().toUpperCase());
+          if (v.voucherCode) usedVoucherCodes.add(v.voucherCode.trim().toUpperCase());
         });
-        queue.forEach((q) => {
-          if (q.voucherCode) usedCodes.add(q.voucherCode.trim().toUpperCase());
-        });
-        rolledBackOrDeletedCodes.forEach((c) => usedCodes.add(c.toUpperCase()));
+        rolledBackOrDeletedCodes.forEach((c) => usedVoucherCodes.add(c.toUpperCase()));
 
-        if (explicitCode && !usedCodes.has(explicitCode)) {
+        // CRITICAL FIX: Nếu giao dịch đã có explicitCode và mã đó CHƯA có trong `vouchers` (dù `queue` đã có mã đó!),
+        // bắt buộc tái dùng đúng `explicitCode` thay vì đẻ ra một mã PXK mới gây trùng 2 phiếu!
+        // Ngược lại nếu mã đó đã thuộc về 1 Model khác trong `vouchers`, tự động cấp số kế tiếp để không bị nuốt mất phiếu!
+        if (explicitCode && !usedVoucherCodes.has(explicitCode)) {
           targetVoucherCode = explicitCode;
         } else {
+          const allUsedCodes = new Set<string>(usedVoucherCodes);
+          queue.forEach((q) => {
+            if (q.voucherCode) allUsedCodes.add(q.voucherCode.trim().toUpperCase());
+          });
           let seq = 1;
-          while (usedCodes.has(`PXK-BOM-${dateFormatted}-${String(seq).padStart(3, '0')}`)) {
+          while (allUsedCodes.has(`PXK-BOM-${dateFormatted}-${String(seq).padStart(3, '0')}`)) {
             seq++;
           }
           targetVoucherCode = `PXK-BOM-${dateFormatted}-${String(seq).padStart(3, '0')}`;
@@ -6443,56 +6667,129 @@ export const storageService = {
         const txByPart = new Map<string, number>();
         const locByPart = new Map<string, string>();
         const sampleTxByPart = new Map<string, Transaction>();
+        const extraTxByPart = new Map<string, { qty: number; tx: Transaction; loc: string }>();
         groupTxs.forEach((t) => {
           const pKey = t.partCode.trim().toLowerCase();
-          txByPart.set(pKey, (txByPart.get(pKey) || 0) + (Number(t.quantity) || 0));
-          if (t.locationId && !locByPart.get(pKey)?.includes(t.locationId)) {
-            locByPart.set(pKey, locByPart.get(pKey) ? `${locByPart.get(pKey)}, ${t.locationId}` : t.locationId);
+          const isExtra = (t.notes || '').includes('[Tiêu hao thêm]') || (t.reasonOrPurpose || '').includes('Tiêu hao thêm');
+          if (isExtra) {
+            const cur = extraTxByPart.get(pKey);
+            const loc = t.locationId || 'Kho chính';
+            if (cur) {
+              cur.qty += Number(t.quantity) || 0;
+              if (t.locationId && !cur.loc.includes(t.locationId)) cur.loc = `${cur.loc}, ${t.locationId}`;
+            } else {
+              extraTxByPart.set(pKey, { qty: Number(t.quantity) || 0, tx: t, loc });
+            }
+          } else {
+            txByPart.set(pKey, (txByPart.get(pKey) || 0) + (Number(t.quantity) || 0));
+            if (t.locationId && !locByPart.get(pKey)?.includes(t.locationId)) {
+              locByPart.set(pKey, locByPart.get(pKey) ? `${locByPart.get(pKey)}, ${t.locationId}` : t.locationId);
+            }
+            if (!sampleTxByPart.has(pKey)) sampleTxByPart.set(pKey, t);
           }
-          if (!sampleTxByPart.has(pKey)) sampleTxByPart.set(pKey, t);
         });
 
         const printedItems: BomExportVoucherItem[] = [];
         const round1Items: Array<{ partCode: string; quantity: number; fifoLocation: string }> = [];
 
-        for (const bItem of matchingBom.items) {
-          const pCode = bItem.partCode.trim();
-          const pKey = pCode.toLowerCase();
-          const tx = sampleTxByPart.get(pKey);
-          const requiredQty = Math.round((Number(bItem.quantity) || 0) * modelQty * 1000) / 1000;
+        if (matchingBom) {
+          for (const bItem of matchingBom.items) {
+            const pCode = bItem.partCode.trim();
+            const pKey = pCode.toLowerCase();
+            const tx = sampleTxByPart.get(pKey);
+            const requiredQty = Math.round((Number(bItem.quantity) || 0) * modelQty * 1000) / 1000;
+            const exportedQty = Math.round((txByPart.get(pKey) || 0) * 1000) / 1000;
+            const remainingQty = Math.max(0, Math.round((requiredQty - exportedQty) * 1000) / 1000);
+
+            let status: 'PENDING' | 'PARTIAL' | 'COMPLETED' = 'PENDING';
+            if (exportedQty >= requiredQty) status = 'COMPLETED';
+            else if (exportedQty > 0) status = 'PARTIAL';
+
+            const sysPart = this.getPartByCode(pCode);
+            const itemObj: BomExportVoucherItem = {
+              partCode: pCode,
+              partName: bItem.partName || (tx ? tx.partName : ''),
+              unit: sysPart?.unit || (tx ? tx.unit : '') || bItem.unit || 'Cái',
+              bomQtyPerSet: Number(bItem.quantity) || 0,
+              requiredQty,
+              exportedQty,
+              remainingQty,
+              currentBatchQty: exportedQty,
+              totalQtyOut: exportedQty,
+              fifoLocation: locByPart.get(pKey) || (tx ? tx.locationId || 'Kho1200' : 'Kho chính'),
+              status,
+              isExtraConsumable: false,
+              extraNote: '',
+            };
+            printedItems.push(itemObj);
+
+            if (exportedQty > 0) {
+              round1Items.push({
+                partCode: pCode,
+                quantity: exportedQty,
+                fifoLocation: itemObj.fifoLocation,
+              });
+            }
+          }
+        }
+
+        // Bổ sung các linh kiện có giao dịch xuất trong đợt nhưng không nằm trong BOM hiện tại (hoặc khi Model BOM đã bị sửa/xóa)
+        const coveredPartKeys = new Set(printedItems.map((pi) => pi.partCode.trim().toLowerCase()));
+        sampleTxByPart.forEach((tx, pKey) => {
+          if (coveredPartKeys.has(pKey)) return;
           const exportedQty = Math.round((txByPart.get(pKey) || 0) * 1000) / 1000;
-          const remainingQty = Math.max(0, Math.round((requiredQty - exportedQty) * 1000) / 1000);
-
-          let status: 'PENDING' | 'PARTIAL' | 'COMPLETED' = 'PENDING';
-          if (exportedQty >= requiredQty) status = 'COMPLETED';
-          else if (exportedQty > 0) status = 'PARTIAL';
-
-          const sysPart = this.getPartByCode(pCode);
+          if (exportedQty <= 0) return;
+          const sysPart = this.getPartByCode(tx.partCode);
+          const loc = locByPart.get(pKey) || tx.locationId || 'Kho chính';
           const itemObj: BomExportVoucherItem = {
-            partCode: pCode,
-            partName: bItem.partName || (tx ? tx.partName : ''),
-            unit: sysPart?.unit || (tx ? tx.unit : '') || bItem.unit || 'Cái',
-            bomQtyPerSet: Number(bItem.quantity) || 0,
-            requiredQty,
+            partCode: tx.partCode,
+            partName: tx.partName || tx.partCode,
+            unit: sysPart?.unit || tx.unit || 'Cái',
+            bomQtyPerSet: modelQty > 0 ? Math.round((exportedQty / modelQty) * 10000) / 10000 : exportedQty,
+            requiredQty: exportedQty,
             exportedQty,
-            remainingQty,
+            remainingQty: 0,
             currentBatchQty: exportedQty,
             totalQtyOut: exportedQty,
-            fifoLocation: locByPart.get(pKey) || (tx ? tx.locationId || 'Kho1200' : 'Kho chính'),
-            status,
+            fifoLocation: loc,
+            status: 'COMPLETED',
             isExtraConsumable: false,
             extraNote: '',
           };
           printedItems.push(itemObj);
+          round1Items.push({
+            partCode: tx.partCode,
+            quantity: exportedQty,
+            fifoLocation: loc,
+          });
+        });
 
-          if (exportedQty > 0) {
-            round1Items.push({
-              partCode: pCode,
-              quantity: exportedQty,
-              fifoLocation: itemObj.fifoLocation,
-            });
-          }
-        }
+        extraTxByPart.forEach(({ qty, tx, loc }) => {
+          const sysPart = this.getPartByCode(tx.partCode);
+          const itemObj: BomExportVoucherItem = {
+            partCode: tx.partCode,
+            partName: tx.partName || tx.partCode,
+            unit: sysPart?.unit || tx.unit || 'Cái',
+            bomQtyPerSet: 0,
+            requiredQty: qty,
+            exportedQty: qty,
+            remainingQty: 0,
+            currentBatchQty: qty,
+            totalQtyOut: qty,
+            fifoLocation: loc,
+            status: 'COMPLETED',
+            isExtraConsumable: true,
+            extraNote: 'Tiêu hao thêm',
+          };
+          printedItems.push(itemObj);
+          round1Items.push({
+            partCode: tx.partCode,
+            quantity: qty,
+            fifoLocation: loc,
+          });
+        });
+
+        if (printedItems.length === 0) return;
 
         const totalQtyRequired = Math.round(printedItems.reduce((s, i) => s + (i.requiredQty || 0), 0) * 1000) / 1000;
         const totalQtyOut = Math.round(printedItems.reduce((s, i) => s + (i.exportedQty || 0), 0) * 1000) / 1000;
@@ -6538,36 +6835,67 @@ export const storageService = {
       // Đảm bảo các linh kiện đã xuất có trong hàng chờ bóc tách Kitting (chỉ khi phiếu chưa bị xóa hoặc rollback)
       if (targetVoucherCode && !rolledBackOrDeletedCodes.has(targetVoucherCode.toUpperCase())) {
         for (const tx of groupTxs) {
-          const alreadyInQueue = queue.some(
+          if (Number(tx.quantity) <= 0) continue;
+          const isExtra = (tx.notes || '').includes('[Tiêu hao thêm]') || (tx.reasonOrPurpose || '').includes('Tiêu hao thêm');
+          const expectedTitle = `Model BOM: ${modelName}${isExtra ? ' (Tiêu hao thêm)' : ''}`;
+          const txPartLower = tx.partCode.trim().toLowerCase();
+
+          const existingByTx = queue.some(
             (q) =>
-              ((q.voucherCode === targetVoucherCode && (q.voucherTitle?.includes(modelName) || !q.voucherTitle)) ||
-                q.transactionId === tx.id ||
-                (Array.isArray(q.transactionIds) && q.transactionIds.includes(tx.id))) &&
-              q.partCode.trim().toLowerCase() === tx.partCode.trim().toLowerCase()
+              q.partCode.trim().toLowerCase() === txPartLower &&
+              (q.transactionId === tx.id ||
+                (Array.isArray(q.transactionIds) && q.transactionIds.includes(tx.id)))
+          );
+          if (existingByTx) continue;
+
+          const existingByGroup = queue.find(
+            (q) =>
+              q.status === 'PENDING_KITTING' &&
+              (q.voucherCode || '').trim().toUpperCase() === targetVoucherCode!.toUpperCase() &&
+              ((q.voucherTitle || '').trim().toLowerCase() === expectedTitle.toLowerCase() || !q.voucherTitle) &&
+              q.partCode.trim().toLowerCase() === txPartLower
           );
 
-          if (!alreadyInQueue && Number(tx.quantity) > 0) {
-            queue.push({
-              id: 'kit-' + (tx.id || String(Date.now())) + '-' + Math.random().toString(36).substring(2, 6),
-              transactionId: tx.id,
-              transactionIds: [tx.id],
-              voucherCode: targetVoucherCode,
-              voucherTitle: `Model BOM: ${modelName}`,
-              sourceBin: tx.locationId || 'Kho1200',
-              partCode: tx.partCode,
-              partName: tx.partName,
-              unit: tx.unit || 'Cái',
-              rawQuantity: Number(tx.quantity),
-              kittedQuantity: 0,
-              scrapQuantity: 0,
-              bufferLocation: 'BUFFER-A1-01',
-              status: 'PENDING_KITTING',
-              createdAt: tx.date || date,
-              operatorName: tx.person || person,
-            });
-            queueUpdated = true;
-            restoredQueueItems++;
+          if (existingByGroup) {
+            if (!existingVoucher) {
+              // Cộng dồn nhiều kệ xuất cùng 1 mã linh kiện cho phiếu vừa được khôi phục
+              existingByGroup.rawQuantity = Math.round((existingByGroup.rawQuantity + Number(tx.quantity)) * 1000) / 1000;
+              if (!Array.isArray(existingByGroup.transactionIds)) {
+                existingByGroup.transactionIds = existingByGroup.transactionId ? [existingByGroup.transactionId] : [];
+              }
+              if (tx.id && !existingByGroup.transactionIds.includes(tx.id)) {
+                existingByGroup.transactionIds.push(tx.id);
+              }
+              if (tx.locationId && !existingByGroup.sourceBin?.includes(tx.locationId)) {
+                existingByGroup.sourceBin = existingByGroup.sourceBin
+                  ? `${existingByGroup.sourceBin}, ${tx.locationId}`
+                  : tx.locationId;
+              }
+              queueUpdated = true;
+            }
+            continue;
           }
+
+          queue.push({
+            id: 'kit-' + (tx.id || String(Date.now())) + '-' + Math.random().toString(36).substring(2, 6),
+            transactionId: tx.id,
+            transactionIds: tx.id ? [tx.id] : [],
+            voucherCode: targetVoucherCode,
+            voucherTitle: expectedTitle,
+            sourceBin: tx.locationId || 'Kho1200',
+            partCode: tx.partCode,
+            partName: tx.partName,
+            unit: tx.unit || 'Cái',
+            rawQuantity: Number(tx.quantity),
+            kittedQuantity: 0,
+            scrapQuantity: 0,
+            bufferLocation: 'BUFFER-A1-01',
+            status: 'PENDING_KITTING',
+            createdAt: tx.date || date,
+            operatorName: tx.person || person,
+          });
+          queueUpdated = true;
+          restoredQueueItems++;
         }
       }
     });
@@ -6578,16 +6906,83 @@ export const storageService = {
     if (queueUpdated) {
       this.saveKittingQueue(queue);
     }
-    await Promise.all([
-      supabaseKeyStore.set(STORAGE_KEYS.BOM_VOUCHERS, vouchers).catch(() => {}),
-      supabaseKeyStore.set(STORAGE_KEYS.KITTING_QUEUE, queue).catch(() => {}),
-    ]);
 
     return {
       restoredVouchers,
       restoredQueueItems,
+      cleanedDuplicates,
       scannedCount: bomTxs.length,
       totalVouchersCount: vouchers.length,
+      vouchersUpdated,
+      queueUpdated,
+      vouchers,
+      queue,
+    };
+  },
+
+  /**
+   * KÍCH HOẠT THEO YÊU CẦU (ON-DEMAND): Đối soát & Bù phiếu xuất kho BOM & Kitting Queue từ transactions.
+   * Luôn truy vấn đủ tất cả giao dịch trong phạm vi `daysLimit` ngày gần nhất (phân trang không bị cắt 200 dòng)
+   * để đảm bảo tái lập đủ các phiếu thiếu và dọn các phiếu trùng mã, đồng bộ ngay lên Supabase Cloud.
+   * TUYỆT ĐỐI KHÔNG TÁI LẬP CÁC PHIẾU ĐÃ BỊ NGƯỜI DÙNG XÓA HOẶC ROLLBACK!
+   */
+  async reconcileBomVouchersAndQueueFromTransactions(options?: { daysLimit?: number }): Promise<{
+    restoredVouchers: number;
+    restoredQueueItems: number;
+    cleanedDuplicates: number;
+    scannedCount: number;
+    totalVouchersCount: number;
+  }> {
+    const days = options?.daysLimit && options.daysLimit > 0 ? options.daysLimit : 7;
+    const cutoffTime = Date.now() - days * 24 * 60 * 60 * 1000;
+
+    let txs = this.getTransactions();
+    try {
+      const recentTxs = await supabaseRelationalStore.selectRecentTransactions(
+        new Date(cutoffTime).toISOString(),
+        5000
+      );
+      if (recentTxs && recentTxs.length > 0) {
+        const txMap = new Map<string, Transaction>();
+        for (const existing of txs || []) {
+          if (existing && existing.id) txMap.set(existing.id, existing);
+        }
+        for (const incoming of recentTxs) {
+          if (incoming && incoming.id) txMap.set(incoming.id, incoming);
+        }
+        txs = Array.from(txMap.values()).sort(
+          (a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime()
+        );
+        inMemoryTransactions = txs;
+        invalidateBinCardHistoryCache();
+      }
+    } catch (_) {}
+
+    if (!txs || txs.length === 0) {
+      return {
+        restoredVouchers: 0,
+        restoredQueueItems: 0,
+        cleanedDuplicates: 0,
+        scannedCount: 0,
+        totalVouchersCount: this.getBomExportVouchers().length,
+      };
+    }
+
+    const res = this.reconcileBomVouchersAndQueueInMemory(txs, { daysLimit: days });
+
+    if (res.vouchersUpdated || res.queueUpdated) {
+      await Promise.all([
+        res.vouchersUpdated ? supabaseKeyStore.set(STORAGE_KEYS.BOM_VOUCHERS, res.vouchers).catch(() => {}) : Promise.resolve(),
+        res.queueUpdated ? supabaseKeyStore.set(STORAGE_KEYS.KITTING_QUEUE, res.queue).catch(() => {}) : Promise.resolve(),
+      ]);
+    }
+
+    return {
+      restoredVouchers: res.restoredVouchers,
+      restoredQueueItems: res.restoredQueueItems,
+      cleanedDuplicates: res.cleanedDuplicates,
+      scannedCount: res.scannedCount,
+      totalVouchersCount: res.totalVouchersCount,
     };
   },
 
@@ -7486,6 +7881,7 @@ export const storageService = {
         STORAGE_KEYS.USERS,
         STORAGE_KEYS.MANUALLY_COMPLETED_VOUCHERS,
         STORAGE_KEYS.DELETED_CALL_IDS,
+        STORAGE_KEYS.DELETED_BOM_VOUCHER_CODES,
         STORAGE_KEYS.DELETED_PART_CODES,
       ];
 
@@ -7688,6 +8084,17 @@ export const storageService = {
         }
       }
       transactions = inMemoryTransactions;
+
+      // 3.1 Tự động đối soát nhẹ trong RAM (0 Egress nếu đầy đủ) để bù phiếu BOM bị rớt khỏi KV hoặc gộp phiếu trùng mã
+      if (transactions && transactions.length > 0) {
+        const healRes = this.reconcileBomVouchersAndQueueInMemory(transactions, { daysLimit: 7 });
+        if (healRes.vouchersUpdated || healRes.queueUpdated) {
+          Promise.all([
+            healRes.vouchersUpdated ? supabaseKeyStore.set(STORAGE_KEYS.BOM_VOUCHERS, healRes.vouchers).catch(() => {}) : Promise.resolve(),
+            healRes.queueUpdated ? supabaseKeyStore.set(STORAGE_KEYS.KITTING_QUEUE, healRes.queue).catch(() => {}) : Promise.resolve(),
+          ]).catch(() => {});
+        }
+      }
 
       // 4. Ensure canonical 12 system users are present
       const currentUsers = this.getUsers();

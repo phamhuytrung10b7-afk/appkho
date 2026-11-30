@@ -138,10 +138,16 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
   const [isVoucherHistoryOpen, setIsVoucherHistoryOpen] = useState(false);
   const [searchVoucherTerm, setSearchVoucherTerm] = useState('');
   const [voucherFilterStatus, setVoucherFilterStatus] = useState<'ALL' | 'PARTIAL' | 'COMPLETED'>('ALL');
+  const [isExecutingBomOut, setIsExecutingBomOut] = useState(false);
+  const isExecutingBomOutRef = useRef(false);
 
   const refreshSavedVouchers = () => {
     setSavedVouchers(storageService.getBomExportVouchers());
   };
+
+  useEffect(() => {
+    refreshSavedVouchers();
+  }, [parts]);
 
   // Đối soát & Bù phiếu BOM (On-Demand khi bấm nút UI)
   const [isReconciling, setIsReconciling] = useState(false);
@@ -149,7 +155,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
   const handleReconcileBomVouchers = async () => {
     setIsReconciling(true);
     setMessage({
-      type: 'info',
+      type: 'info' as any,
       text: '🔄 Đang tiến hành đối soát các giao dịch xuất BOM trong tuần và kiểm tra bù phiếu lên Supabase Cloud...',
     });
     try {
@@ -157,10 +163,14 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
       refreshSavedVouchers();
       onSuccess();
 
-      if (result.restoredVouchers > 0) {
+      if (result.restoredVouchers > 0 || result.cleanedDuplicates > 0 || result.restoredQueueItems > 0) {
+        const partsMsg: string[] = [];
+        if (result.restoredVouchers > 0) partsMsg.push(`bù ${result.restoredVouchers} phiếu xuất thiếu`);
+        if (result.restoredQueueItems > 0) partsMsg.push(`khôi phục ${result.restoredQueueItems} dòng chờ bóc tách`);
+        if (result.cleanedDuplicates > 0) partsMsg.push(`hợp nhất ${result.cleanedDuplicates} phiếu trùng mã`);
         setMessage({
           type: 'success',
-          text: `🎉 Đã đối soát thành công ${result.restoredVouchers} phiếu bị thiếu! Đã tái lập và đồng bộ lên Supabase Cloud.`,
+          text: `🎉 Đã đối soát thành công (${partsMsg.join(', ')}) và đồng bộ lên Supabase Cloud!`,
         });
       } else {
         setMessage({
@@ -764,11 +774,16 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
         const totalRoundOutQty = checkedItems.reduce((sum, i) => sum + i.qtyThisRound, 0);
         const totalRemainingAfterQty = checkedItems.reduce((sum, i) => sum + i.remainingAfterRound, 0);
 
-        const handleExecuteBomOut = () => {
+        const handleExecuteBomOut = async () => {
+          if (isExecutingBomOutRef.current) return;
           if (!person.trim()) {
             setMessage({ type: 'error', text: 'Vui lòng chọn hoặc nhập tên người nhận linh kiện!' });
             return;
           }
+
+          isExecutingBomOutRef.current = true;
+          setIsExecutingBomOut(true);
+          try {
 
           if (bomWorkflowMode === 'new') {
             if (!currentBOM) {
@@ -801,6 +816,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
               }
             }
 
+            await storageService.syncBomVoucherCodesFromCloud();
             const allVouchers = storageService.getBomExportVouchers();
             const allQueue = storageService.getKittingQueue();
             const allTxs = storageService.getTransactions();
@@ -931,6 +947,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
             existingVouchers.unshift(savedVoucher);
             storageService.saveBomExportVouchers(existingVouchers);
             storageService.syncActiveVoucherToKittingQueue(savedVoucher);
+            await storageService.flushBomAndKittingToCloud();
             refreshSavedVouchers();
 
             setMessage({
@@ -1083,6 +1100,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
               dispatchRounds: nextRound,
               roundsHistory,
             });
+            await storageService.flushBomAndKittingToCloud();
 
             refreshSavedVouchers();
 
@@ -1105,6 +1123,10 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
             });
 
             onSuccess();
+          }
+          } finally {
+            isExecutingBomOutRef.current = false;
+            setIsExecutingBomOut(false);
           }
         };
 
@@ -1604,10 +1626,10 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
 
                   <button
                     type="button"
-                    disabled={bomWorkflowMode === 'new' && (!modelQty || Number(modelQty) <= 0)}
+                    disabled={isExecutingBomOut || (bomWorkflowMode === 'new' && (!modelQty || Number(modelQty) <= 0))}
                     onClick={handleExecuteBomOut}
                     className={`w-full sm:w-auto px-6 py-4 rounded-xl text-sm font-black shadow-lg transition-all flex items-center justify-center space-x-2 shrink-0 ${
-                      bomWorkflowMode === 'new' && (!modelQty || Number(modelQty) <= 0)
+                      isExecutingBomOut || (bomWorkflowMode === 'new' && (!modelQty || Number(modelQty) <= 0))
                         ? 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none border border-slate-300'
                         : bomWorkflowMode === 'new'
                         ? totalRemainingAfterQty > 0
@@ -1618,7 +1640,9 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
                   >
                     <ArrowUpRight className="w-5 h-5" />
                     <span>
-                      {bomWorkflowMode === 'new'
+                      {isExecutingBomOut
+                        ? 'ĐANG XUẤT KHO & ĐỒNG BỘ...'
+                        : bomWorkflowMode === 'new'
                         ? (!modelQty || Number(modelQty) <= 0)
                           ? 'VUI LÒNG ĐIỀN SỐ LƯỢNG SẢN XUẤT'
                           : totalRemainingAfterQty > 0
