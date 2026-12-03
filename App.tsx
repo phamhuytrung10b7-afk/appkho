@@ -181,16 +181,25 @@ export default function App() {
     users: { title: 'Quản lý tài khoản', subtitle: 'Phân quyền người dùng & quản trị viên' },
   };
 
-  // Initial load on App Mount (Fetch on start + Auto cleanup 35-day localStorage)
+  // Initial load on App Mount (Instant render from local cache when available + background Cloud sync)
   useEffect(() => {
     let isMounted = true;
 
     async function initCloudData() {
+      const cachedParts = storageService.getParts();
+      const hasLocalCache = Array.isArray(cachedParts) && cachedParts.length > 0;
+
       try {
-        setIsLoadingCloud(true);
-        // TỰ ĐỘNG DỌN DẸP LOCALSTORAGE (CHÍNH SÁCH 35 NGÀY):
-        // Chạy khi khởi động app để kiểm tra và dọn dẹp lịch sử / scan logs > 35 ngày
-        // Đảm bảo dung lượng luôn dưới 5MB an toàn, không bao giờ bị QuotaExceededError
+        if (hasLocalCache) {
+          // Hiển thị giao diện ngay lập tức từ bộ nhớ đệm cục bộ khi F5, đồng bộ Cloud chạy ngầm
+          applyLocalState(false);
+          setIsLoadingCloud(false);
+          setIsSyncingCloud(true);
+        } else {
+          setIsLoadingCloud(true);
+        }
+
+        // TỰ ĐỘNG DỌN DẸP LOCALSTORAGE (CHÍNH SÁCH 35 NGÀY)
         const cleanupMetrics = storageService.cleanupOldLocalStorageRecords(35);
         if (cleanupMetrics.bytesFreed > 0) {
           console.info(
@@ -198,12 +207,18 @@ export default function App() {
             cleanupMetrics
           );
         }
-        await syncCloudAndState(true, true);
+
+        // Dùng smart timestamp check (forceFetch = false) thay vì tải mù toàn bộ 20 JSONB keys khi F5
+        await syncCloudAndState(false, true);
+        if (isMounted) {
+          setLastSyncTime(new Date());
+        }
       } catch {
         // Handled in syncCloudAndState
       } finally {
         if (isMounted) {
           setIsLoadingCloud(false);
+          setIsSyncingCloud(false);
         }
       }
     }
@@ -213,7 +228,7 @@ export default function App() {
     return () => {
       isMounted = false;
     };
-  }, [syncCloudAndState]);
+  }, [applyLocalState, syncCloudAndState]);
 
   // Lắng nghe sự kiện cập nhật Sơ đồ Kệ Outbuffer từ các module nghiệp vụ nội bộ
   useEffect(() => {

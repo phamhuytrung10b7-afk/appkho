@@ -28,14 +28,29 @@ const DELETED_CALL_IDS_KEY = 'thekho_deleted_call_ids_v1';
 const MANUALLY_COMPLETED_VOUCHERS_KEY = 'thekho_manually_completed_vouchers_v1';
 const DELETED_BOM_VOUCHER_CODES_KEY = 'thekho_deleted_bom_voucher_codes_v1';
 
+const rawDecompressCache = new Map<string, { raw: string; decompressed: string | null }>();
+
 /**
- * Helper an toàn đọc dữ liệu localStorage với tự động giải nén LZ-String.
- * Tương thích ngược 100% với JSON thô cũ.
+ * Helper an toàn đọc dữ liệu localStorage với tự động giải nén LZ-String + RAM cache theo raw value.
+ * Tránh giải nén LZ-String lặp đi lặp lại trên các khóa lớn khi dữ liệu localStorage chưa thay đổi.
  */
 function safeGetRaw(key: string): string | null {
   try {
     const raw = localStorage.getItem(key);
-    return decompressStorageValue(raw);
+    if (raw === null) {
+      rawDecompressCache.delete(key);
+      return null;
+    }
+    const cached = rawDecompressCache.get(key);
+    if (cached && cached.raw === raw) {
+      return cached.decompressed;
+    }
+    const decompressed = decompressStorageValue(raw);
+    if (rawDecompressCache.size > 40) {
+      rawDecompressCache.clear();
+    }
+    rawDecompressCache.set(key, { raw, decompressed });
+    return decompressed;
   } catch {
     return null;
   }
@@ -1090,10 +1105,104 @@ export const storageService = {
         .catch(() => {});
     }
 
+    // Pre-index transactions in ONE O(T) pass instead of scanning all transactions O(P * T) per part
+    const allTxs = this.getTransactions();
+    const currentTxCount = allTxs.length;
+    const currentFirstId = currentTxCount > 0 ? allTxs[0]?.id || '' : '';
+    const currentLastId = currentTxCount > 0 ? allTxs[currentTxCount - 1]?.id || '' : '';
+    const txsByPartId = new Map<string, Transaction[]>();
+    const txsByPartCode = new Map<string, Transaction[]>();
+    const txsByPartName = new Map<string, Transaction[]>();
+
+    for (let tIdx = 0; tIdx < currentTxCount; tIdx++) {
+      const tx = allTxs[tIdx];
+      if (!tx || tx.type === 'IMPORT_NG' || tx.type === 'EXPORT_NG_RTV' || tx.type === 'EXPORT_NG_SCRAP') {
+        continue;
+      }
+      const pId = (tx.partId || '').trim().toLowerCase();
+      const pCode = (tx.partCode || '').trim().toLowerCase();
+      const pName = (tx.partName || '').trim().toLowerCase();
+
+      if (pId) {
+        let arr = txsByPartId.get(pId);
+        if (!arr) {
+          arr = [];
+          txsByPartId.set(pId, arr);
+        }
+        arr.push(tx);
+      }
+      if (pCode) {
+        let arr = txsByPartCode.get(pCode);
+        if (!arr) {
+          arr = [];
+          txsByPartCode.set(pCode, arr);
+        }
+        arr.push(tx);
+      }
+      if (pName) {
+        let arr = txsByPartName.get(pName);
+        if (!arr) {
+          arr = [];
+          txsByPartName.set(pName, arr);
+        }
+        arr.push(tx);
+      }
+    }
+
+    const nowMs = Date.now();
     const changedParts: Part[] = [];
     for (let i = 0; i < parts.length; i++) {
       const p = parts[i];
-      const history = this.getBinCardHistory(p.id);
+      const idKey = (p.id || '').trim().toLowerCase();
+      const codeKey = (p.code || '').trim().toLowerCase();
+      const nameKey = (p.name || '').trim().toLowerCase();
+
+      // Use RAM cache if valid for this part, otherwise build from O(1) indexed buckets
+      let history: Transaction[];
+      const cached = idKey ? binCardHistoryRamCache.get(idKey) : undefined;
+      if (
+        cached &&
+        nowMs - cached.timestamp < BIN_CARD_CACHE_TTL_MS &&
+        cached.txCount === currentTxCount &&
+        cached.firstTxId === currentFirstId &&
+        cached.lastTxId === currentLastId
+      ) {
+        history = cached.data;
+      } else {
+        const matchedList: Transaction[] = [];
+        const seenTxRefs = new Set<Transaction>();
+        const collectBucket = (bucket?: Transaction[]) => {
+          if (!bucket) return;
+          for (let b = 0; b < bucket.length; b++) {
+            const tx = bucket[b];
+            if (!seenTxRefs.has(tx)) {
+              seenTxRefs.add(tx);
+              matchedList.push(tx);
+            }
+          }
+        };
+        if (idKey) collectBucket(txsByPartId.get(idKey));
+        if (codeKey) {
+          collectBucket(txsByPartCode.get(codeKey));
+          collectBucket(txsByPartId.get(codeKey));
+        }
+        if (nameKey) collectBucket(txsByPartName.get(nameKey));
+
+        history =
+          matchedList.length > 1
+            ? matchedList.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+            : matchedList;
+
+        const entry: BinCardCacheEntry = {
+          data: history,
+          timestamp: nowMs,
+          txCount: currentTxCount,
+          firstTxId: currentFirstId,
+          lastTxId: currentLastId,
+        };
+        if (idKey) binCardHistoryRamCache.set(idKey, entry);
+        if (codeKey) binCardHistoryRamCache.set(codeKey, entry);
+      }
 
       if (history.length === 0) {
         const stock = typeof p.currentStock === 'number' ? p.currentStock : Number(p.currentStock) || 0;
@@ -6516,6 +6625,13 @@ export const storageService = {
     let vouchers = this.getBomExportVouchers();
     let queue = this.getKittingQueue();
     const modelBoms = this.getModelBOMs();
+    const partsByCodeMap = new Map<string, Part>();
+    for (const p of this.getParts()) {
+      if (p && p.code) {
+        const key = p.code.trim().toLowerCase();
+        if (key && !partsByCodeMap.has(key)) partsByCodeMap.set(key, p);
+      }
+    }
 
     if (!txs || txs.length === 0) {
       return {
@@ -6945,7 +7061,7 @@ export const storageService = {
             if (exportedQty >= requiredQty) status = 'COMPLETED';
             else if (exportedQty > 0) status = 'PARTIAL';
 
-            const sysPart = this.getPartByCode(pCode);
+            const sysPart = partsByCodeMap.get(pKey);
             const itemObj: BomExportVoucherItem = {
               partCode: pCode,
               partName: bItem.partName || (tx ? tx.partName : ''),
@@ -6979,7 +7095,7 @@ export const storageService = {
           if (coveredPartKeys.has(pKey)) return;
           const exportedQty = Math.round((txByPart.get(pKey) || 0) * 1000) / 1000;
           if (exportedQty <= 0) return;
-          const sysPart = this.getPartByCode(tx.partCode);
+          const sysPart = partsByCodeMap.get(pKey);
           const loc = locByPart.get(pKey) || tx.locationId || 'Kho chính';
           const itemObj: BomExportVoucherItem = {
             partCode: tx.partCode,
@@ -7005,7 +7121,7 @@ export const storageService = {
         });
 
         extraTxByPart.forEach(({ qty, tx, loc }) => {
-          const sysPart = this.getPartByCode(tx.partCode);
+          const sysPart = partsByCodeMap.get((tx.partCode || '').trim().toLowerCase());
           const itemObj: BomExportVoucherItem = {
             partCode: tx.partCode,
             partName: tx.partName || tx.partCode,
@@ -7287,7 +7403,7 @@ export const storageService = {
         for (const t of groupTxs) {
           const pKey = (t.partCode || '').trim().toLowerCase();
           if (!pKey) continue;
-          const sysPart = this.getPartByCode(t.partCode);
+          const sysPart = partsByCodeMap.get(pKey);
           const resolvedUnit = sysPart?.unit || t.unit || 'Cái';
           const qty = Number(t.quantity) || 0;
 
@@ -8475,6 +8591,9 @@ export const storageService = {
     }
 
     try {
+      // Snapshot local Andon calls before batchSyncAllKeys so monotonic status merge stays deterministic
+      const localCallsBeforeSync = this.getMaterialCallRequests();
+
       // 1. Batch timestamp check for lightweight Key-Value keys in 1 request
       // Đã loại bỏ hoàn toàn TRANSACTIONS và MASTER_CONTAINER_TAGS khỏi batch download để giảm ~2MB
       const allKvKeys = [
@@ -8500,10 +8619,81 @@ export const storageService = {
         STORAGE_KEYS.DELETED_PART_CODES,
       ];
 
-      await supabaseKeyStore.batchSyncAllKeys(allKvKeys, forceFetch);
+      // Determine whether full ledger must be fetched (first boot / RAM empty) vs fast incremental delta sync
+      const needFullReconcileLedger = !hasLoadedFullReconcileLedger || inMemoryTransactions.length === 0;
+      let incrementalSinceIso: string | undefined = undefined;
+      if (!needFullReconcileLedger && lastSyncedTransactionTimestamp) {
+        const lastMs = new Date(lastSyncedTransactionTimestamp).getTime();
+        if (!isNaN(lastMs)) {
+          // 15-minute overlap safety buffer prevents missing rows across slightly skewed workstation clocks
+          incrementalSinceIso = new Date(lastMs - 15 * 60 * 1000).toISOString();
+        } else {
+          incrementalSinceIso = lastSyncedTransactionTimestamp;
+        }
+      }
 
-      // 1.1 Ensure all material calls (Andon) are filtered/merged cleanly (smart timestamp check avoids double 587KB download)
-      await this.fetchMaterialCallsFromCloud(false);
+      try {
+        localStorage.removeItem(TRANSACTIONS_KEY);
+      } catch (_) {}
+
+      // Run independent Supabase queries CONCURRENTLY instead of sequential waterfall
+      const [kvSyncResult, relAllParts, fetchedTxs] = await Promise.all([
+        supabaseKeyStore.batchSyncAllKeys(allKvKeys, forceFetch),
+        supabaseRelationalStore.selectAllParts(),
+        needFullReconcileLedger
+          ? supabaseRelationalStore.selectReconcileTransactions({ forceFresh: false })
+          : supabaseRelationalStore.selectIncrementalTransactions({
+              sinceIso: incrementalSinceIso,
+              limit: 2000,
+            }),
+      ]);
+
+      // 1.1 Merge Andon Material Calls in memory with deletedIds & monotonic status guard (COMPLETED > DELIVERING > CALLING)
+      // Eliminates the redundant sequential fetchMaterialCallsFromCloud() double round-trip!
+      const deletedCallIds = new Set(this.getDeletedCallIds());
+      const syncedRemoteCalls = this.getMaterialCallRequests();
+      if (localCallsBeforeSync.length > 0 || syncedRemoteCalls.length > 0) {
+        const statusWeights: Record<string, number> = { COMPLETED: 2, DELIVERING: 1, CALLING: 0 };
+        const callMap = new Map<string, MaterialCallRequest>();
+        for (const loc of localCallsBeforeSync) {
+          if (loc && loc.requestId && !deletedCallIds.has(loc.requestId)) {
+            callMap.set(loc.requestId, loc);
+          }
+        }
+        for (const rem of syncedRemoteCalls) {
+          if (rem && rem.requestId && !deletedCallIds.has(rem.requestId)) {
+            const existing = callMap.get(rem.requestId);
+            if (existing) {
+              const wExisting = statusWeights[existing.status] ?? 0;
+              const wRem = statusWeights[rem.status] ?? 0;
+              const finalStatus = wRem >= wExisting ? rem.status : existing.status;
+              callMap.set(rem.requestId, {
+                ...rem,
+                ...existing,
+                status: finalStatus,
+                deliveredBy:
+                  (finalStatus === rem.status ? rem.deliveredBy : existing.deliveredBy) ||
+                  rem.deliveredBy ||
+                  existing.deliveredBy,
+                deliveredAt:
+                  (finalStatus === rem.status ? rem.deliveredAt : existing.deliveredAt) ||
+                  rem.deliveredAt ||
+                  existing.deliveredAt,
+                isStockDeducted: Boolean(existing.isStockDeducted || rem.isStockDeducted),
+              });
+            } else {
+              callMap.set(rem.requestId, rem);
+            }
+          }
+        }
+        const mergedCalls = Array.from(callMap.values())
+          .filter((item) => item && item.requestId && !deletedCallIds.has(item.requestId))
+          .sort((a, b) => new Date(b.requestedAt || 0).getTime() - new Date(a.requestedAt || 0).getTime());
+        const existingCallsCache = getLocalCacheData<MaterialCallRequest[]>(STORAGE_KEYS.MATERIAL_CALLS);
+        const callsCacheTs = existingCallsCache?.timestamp || new Date().toISOString();
+        safeSetRaw(MATERIAL_CALLS_KEY, JSON.stringify(mergedCalls));
+        setLocalCacheData(STORAGE_KEYS.MATERIAL_CALLS, mergedCalls, callsCacheTs);
+      }
 
       // 2. Data is already written to localStorage by batchSyncAllKeys for all changed keys!
       // Ensure full warehouse locations list (>1000 shelves) is loaded from settings relational fallback if needed
@@ -8519,11 +8709,7 @@ export const storageService = {
       parts = this.getParts();
 
       // 2.1 ĐỐI SOÁT 2 CHIỀU VỚI BẢNG RELATIONAL `parts` CHUẨN TRÊN SUPABASE:
-      // - Tự động khôi phục mọi linh kiện đã thêm mới / import Excel nằm trong bảng `parts` nhưng bị thiết bị cũ ghi đè mất khỏi KV `thekho_parts_v1`.
-      // - Đồng thời đối soát `qty_ng` chuẩn cho Kho NG (đảm bảo mã đã xuất NG không bị hồi sinh).
-      // - Tôn trọng danh sách mã Admin đã chủ động xóa (`DELETED_PART_CODES`).
       const deletedPartCodesSet = new Set(this.getDeletedPartCodes());
-      const relAllParts = await supabaseRelationalStore.selectAllParts();
 
       if (relAllParts && relAllParts.length > 0) {
         const kvByCode = new Map<string, Part>();
@@ -8546,7 +8732,6 @@ export const storageService = {
           if (!prev) {
             relBestByCode.set(cKey, rp);
           } else {
-            // Ưu tiên ID khớp với KV hiện tại nếu có, sau đó ưu tiên updatedAt mới hơn
             const kvMatch = kvByCode.get(cKey);
             if (kvMatch && rp.id === kvMatch.id) {
               relBestByCode.set(cKey, rp);
@@ -8617,7 +8802,7 @@ export const storageService = {
 
         parts = mergedParts;
 
-        if (healedPartsForKv.length > 0 || (parts.length !== (this.getParts() || []).length)) {
+        if (healedPartsForKv.length > 0 || parts.length !== (this.getParts() || []).length) {
           const compactHealed = parts.map((p) => ({
             id: p.id,
             code: p.code,
@@ -8630,8 +8815,10 @@ export const storageService = {
             locations: p.locations || [],
             updatedAt: p.updatedAt,
           }));
+          const existingPartsCache = getLocalCacheData<Part[]>(STORAGE_KEYS.PARTS);
           safeSetRaw(PARTS_KEY, JSON.stringify(compactHealed));
-          setLocalCacheData(STORAGE_KEYS.PARTS, parts, new Date().toISOString());
+          // Preserve existing server timestamp unless healing actually writes back to cloud
+          setLocalCacheData(STORAGE_KEYS.PARTS, parts, existingPartsCache?.timestamp || undefined);
           if (healedPartsForKv.length > 0) {
             mergePartsKvWithCloud({
               fallbackLocalParts: parts,
@@ -8654,17 +8841,14 @@ export const storageService = {
       }
 
       // 3. LIGHTWEIGHT RECONCILE LEDGER + INCREMENTAL SYNC CHO TRANSACTIONS:
-      // - Lần khởi động đầu tiên (hoặc khi RAM rỗng): nạp sổ cái tinh gọn (selectReconcileTransactions với RAM TTL Cache 5 phút, không dùng SELECT *)
-      //   để đảm bảo đối soát chính xác 100% vị trí kệ "Có hàng" trên Sơ đồ kho và tồn kho thực tế của toàn bộ linh kiện.
-      // - Các lần đồng bộ tiếp theo: chỉ tải gia tăng (Incremental Sync) các giao dịch mới có `date > lastSyncedTransactionTimestamp`.
-      try {
-        localStorage.removeItem(TRANSACTIONS_KEY);
-      } catch (_) {}
-
-      if (forceFetch || !hasLoadedFullReconcileLedger || inMemoryTransactions.length === 0) {
-        const reconcileTxs = await supabaseRelationalStore.selectReconcileTransactions({ forceFresh: forceFetch });
-        if (reconcileTxs && reconcileTxs.length > 0) {
-          inMemoryTransactions = [...reconcileTxs].sort(
+      let newDeltaCount = 0;
+      if (needFullReconcileLedger) {
+        if (fetchedTxs && fetchedTxs.length > 0) {
+          const filteredTxs =
+            deletedPartCodesSet.size > 0
+              ? fetchedTxs.filter((t) => !t.partCode || !deletedPartCodesSet.has(t.partCode.trim().toLowerCase()))
+              : fetchedTxs;
+          inMemoryTransactions = [...filteredTxs].sort(
             (a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime()
           );
           hasLoadedFullReconcileLedger = true;
@@ -8673,20 +8857,23 @@ export const storageService = {
             lastSyncedTransactionTimestamp = newestDate;
           }
           invalidateBinCardHistoryCache();
+          newDeltaCount = inMemoryTransactions.length;
         }
       } else {
-        const deltaTxs = await supabaseRelationalStore.selectIncrementalTransactions({
-          sinceIso: lastSyncedTransactionTimestamp || undefined,
-          limit: 200,
-        });
-
-        if (deltaTxs && deltaTxs.length > 0) {
+        const deltaTxs = fetchedTxs || [];
+        if (deltaTxs.length > 0 || deletedPartCodesSet.size > 0) {
           const txMap = new Map<string, Transaction>();
           for (const existing of inMemoryTransactions) {
-            if (existing && existing.id) txMap.set(existing.id, existing);
+            if (existing && existing.id) {
+              if (existing.partCode && deletedPartCodesSet.has(existing.partCode.trim().toLowerCase())) continue;
+              txMap.set(existing.id, existing);
+            }
           }
           for (const incoming of deltaTxs) {
-            if (incoming && incoming.id) txMap.set(incoming.id, incoming);
+            if (incoming && incoming.id) {
+              if (incoming.partCode && deletedPartCodesSet.has(incoming.partCode.trim().toLowerCase())) continue;
+              txMap.set(incoming.id, incoming);
+            }
           }
           inMemoryTransactions = Array.from(txMap.values()).sort(
             (a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime()
@@ -8696,12 +8883,16 @@ export const storageService = {
             lastSyncedTransactionTimestamp = newestDate;
           }
           invalidateBinCardHistoryCache();
+          newDeltaCount = deltaTxs.length;
         }
       }
       transactions = inMemoryTransactions;
 
       // 3.1 Tự động đối soát nhẹ trong RAM để bù phiếu BOM / Excel bị rớt khỏi KV hoặc gộp phiếu trùng mã
-      if (transactions && transactions.length > 0) {
+      const kvChangedVouchersOrQueue =
+        kvSyncResult.updatedKeys.includes(STORAGE_KEYS.BOM_VOUCHERS) ||
+        kvSyncResult.updatedKeys.includes(STORAGE_KEYS.KITTING_QUEUE);
+      if (transactions && transactions.length > 0 && (needFullReconcileLedger || newDeltaCount > 0 || kvChangedVouchersOrQueue)) {
         const healRes = this.reconcileBomVouchersAndQueueInMemory(transactions, { daysLimit: 7 });
         if (healRes.vouchersUpdated || healRes.queueUpdated) {
           await Promise.all([

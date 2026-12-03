@@ -404,15 +404,13 @@ export const supabaseKeyStore = {
 
         if (!metaErr && metaData?.updated_at) {
           const serverUpdatedAt = String(metaData.updated_at);
-          if (!isServerTimestampNewer(serverUpdatedAt, localCache.timestamp)) {
-            // CACHE HIT! The payload on cloud has NOT changed (or local is newer).
-            egressStats.cacheHits++;
-            const estimatedSaved = JSON.stringify(localCache.data).length;
-            egressStats.estimatedBytesSaved += estimatedSaved;
-            return localCache.data;
+            if (!isServerTimestampNewer(serverUpdatedAt, localCache.timestamp)) {
+              // CACHE HIT! The payload on cloud has NOT changed (or local is newer).
+              egressStats.cacheHits++;
+              return localCache.data;
+            }
           }
         }
-      }
 
       // 2. CACHE MISS or CHANGED: Fetch full payload `data, updated_at`
       egressStats.cacheMisses++;
@@ -486,13 +484,14 @@ export const supabaseKeyStore = {
   /**
    * Batch Smart Sync: Checks timestamps for multiple keys in a single lightweight query (~200 Bytes),
    * and only downloads the specific keys that have actually changed on Cloud!
-   * When forceFetch is true (e.g. user clicks "Đồng bộ Supabase"), downloads 100% fresh data from Cloud.
+   * When forceFetch is true (e.g. user clicks "Đồng bộ Supabase"), compares exact server timestamp equality
+   * so unchanged multi-MB JSONB keys are never redundantly re-downloaded while clock-skew differences are still caught.
    */
-  async batchSyncAllKeys(keys: string[], forceFetch: boolean = false): Promise<{ updatedCount: number; cachedCount: number }> {
+  async batchSyncAllKeys(keys: string[], forceFetch: boolean = false): Promise<{ updatedCount: number; cachedCount: number; updatedKeys: string[] }> {
     try {
       const { client, isConfigured } = getActiveSupabaseClient();
       if (!isConfigured || !client || keys.length === 0) {
-        return { updatedCount: 0, cachedCount: 0 };
+        return { updatedCount: 0, cachedCount: 0, updatedKeys: [] };
       }
 
       // 1. Single lightweight query to get all updated_at for specified keys (~200 - 400 Bytes)
@@ -503,32 +502,44 @@ export const supabaseKeyStore = {
 
       if (error || !metaList) {
         logSupabaseError('batchSyncAllKeys meta query', error);
-        return { updatedCount: 0, cachedCount: 0 };
+        return { updatedCount: 0, cachedCount: 0, updatedKeys: [] };
       }
 
       const changedKeys: string[] = [];
       let cachedCount = 0;
 
-      if (forceFetch) {
-        changedKeys.push(...keys);
-      } else {
-        for (const row of metaList) {
-          const key = row.key;
-          const serverTs = String(row.updated_at || '');
-          const local = getLocalCacheData(key);
+      for (const row of metaList) {
+        const key = row.key;
+        const serverTs = String(row.updated_at || '');
+        const local = getLocalCacheData(key);
 
-          if (local.data !== null && !isServerTimestampNewer(serverTs, local.timestamp)) {
-            cachedCount++;
-            egressStats.cacheHits++;
-            egressStats.estimatedBytesSaved += JSON.stringify(local.data).length;
+        let isCacheHit = false;
+        if (local.data !== null && local.timestamp) {
+          if (forceFetch) {
+            // Exact timestamp equality check (tolerates .000Z vs +00:00 formatting)
+            const sTime = new Date(serverTs).getTime();
+            const lTime = new Date(local.timestamp).getTime();
+            isCacheHit = !isNaN(sTime) && !isNaN(lTime) ? sTime === lTime : serverTs === local.timestamp;
           } else {
-            changedKeys.push(key);
+            isCacheHit = !isServerTimestampNewer(serverTs, local.timestamp);
           }
+        }
+
+        if (isCacheHit) {
+          cachedCount++;
+          egressStats.cacheHits++;
+          try {
+            const rawLen = localStorage.getItem(key)?.length || 0;
+            egressStats.estimatedBytesSaved += rawLen * 2;
+          } catch (_) {}
+        } else {
+          changedKeys.push(key);
         }
       }
 
       // 2. Fetch data ONLY for changed or missing keys
       let updatedCount = 0;
+      const updatedKeys: string[] = [];
       if (changedKeys.length > 0) {
         const { data: fullDataList, error: dataErr } = await client
           .from('thekho_app_data')
@@ -536,19 +547,35 @@ export const supabaseKeyStore = {
           .in('key', changedKeys);
 
         if (!dataErr && fullDataList) {
-          for (const row of fullDataList) {
+          // Apply deletion-tombstone keys first so dependent merges (e.g. MATERIAL_CALLS) see latest deletions
+          const priorityKeys = new Set([
+            STORAGE_KEYS.DELETED_CALL_IDS,
+            STORAGE_KEYS.DELETED_PART_CODES,
+            STORAGE_KEYS.DELETED_BOM_VOUCHER_CODES,
+          ]);
+          const sortedRows = [...fullDataList].sort((a, b) => {
+            const pa = priorityKeys.has(a.key) ? 0 : 1;
+            const pb = priorityKeys.has(b.key) ? 0 : 1;
+            return pa - pb;
+          });
+
+          for (const row of sortedRows) {
             setLocalCacheData(row.key, row.data, row.updated_at || new Date().toISOString());
             updatedCount++;
+            updatedKeys.push(row.key);
             egressStats.cacheMisses++;
-            egressStats.estimatedBytesDownloaded += JSON.stringify(row).length;
+            try {
+              const rawLen = localStorage.getItem(row.key)?.length || 0;
+              egressStats.estimatedBytesDownloaded += rawLen * 2;
+            } catch (_) {}
           }
         }
       }
 
-      return { updatedCount, cachedCount };
+      return { updatedCount, cachedCount, updatedKeys };
     } catch (err) {
       logSupabaseError('batchSyncAllKeys catch', err);
-      return { updatedCount: 0, cachedCount: 0 };
+      return { updatedCount: 0, cachedCount: 0, updatedKeys: [] };
     }
   },
 
@@ -716,33 +743,65 @@ export const supabaseRelationalStore = {
   },
 
   /**
-   * Fetches ALL parts from relational `parts` table with automatic 1000-row pagination
-   * (prevents Supabase PostgREST 1000-row default truncation).
+   * Fetches ALL parts from relational `parts` table with parallel batched 1000-row pagination
+   * (prevents Supabase PostgREST 1000-row default truncation while cutting multi-page latency).
    */
   async selectAllParts(): Promise<Part[] | null> {
     try {
       const { client, isConfigured } = getActiveSupabaseClient();
       if (!isConfigured || !client) return null;
 
-      const allParts: Part[] = [];
+      const columns =
+        'id, code, name, group_name, unit, current_stock, qty_ng, min_stock, max_stock, location, locations, unit_price, supplier, notes, created_at, updated_at';
       const pageSize = 1000;
-      let page = 0;
 
-      while (page < 20) {
-        const { data, error } = await client
+      const fetchPage = async (pageIdx: number) => {
+        return client
           .from('parts')
-          .select('id, code, name, group_name, unit, current_stock, qty_ng, min_stock, max_stock, location, locations, unit_price, supplier, notes, created_at, updated_at')
+          .select(columns)
           .order('updated_at', { ascending: false })
-          .range(page * pageSize, (page + 1) * pageSize - 1);
+          .range(pageIdx * pageSize, (pageIdx + 1) * pageSize - 1);
+      };
 
-        if (error) {
-          logSupabaseError('selectAllParts', error);
-          return page === 0 ? null : allParts;
+      const { data: firstData, error: firstErr } = await fetchPage(0);
+      if (firstErr) {
+        logSupabaseError('selectAllParts', firstErr);
+        return null;
+      }
+      if (!firstData || firstData.length === 0) return [];
+
+      const allParts: Part[] = firstData.map(mapSupabaseRowToPart);
+      if (firstData.length < pageSize) {
+        return allParts;
+      }
+
+      let nextPage = 1;
+      const parallelBatchSize = 4;
+      while (nextPage < 20) {
+        const batchPages: number[] = [];
+        for (let i = 0; i < parallelBatchSize && nextPage + i < 20; i++) {
+          batchPages.push(nextPage + i);
         }
-        if (!data || data.length === 0) break;
-        allParts.push(...data.map(mapSupabaseRowToPart));
-        if (data.length < pageSize) break;
-        page++;
+        const results = await Promise.all(batchPages.map((p) => fetchPage(p)));
+        let reachedEnd = false;
+        for (const res of results) {
+          if (res.error) {
+            logSupabaseError('selectAllParts', res.error);
+            reachedEnd = true;
+            break;
+          }
+          if (!res.data || res.data.length === 0) {
+            reachedEnd = true;
+            break;
+          }
+          allParts.push(...res.data.map(mapSupabaseRowToPart));
+          if (res.data.length < pageSize) {
+            reachedEnd = true;
+            break;
+          }
+        }
+        if (reachedEnd) break;
+        nextPage += parallelBatchSize;
       }
 
       return allParts;
@@ -1053,7 +1112,7 @@ export const supabaseRelationalStore = {
 
   /**
    * Truy vấn tinh gọn các cột bắt buộc cho Reconcile / BinCard History (Tuyệt đối không dùng SELECT * hay count: 'exact').
-   * Kết hợp RAM TTL Cache (5 phút) để không kéo lại toàn bộ transaction ledger khi dữ liệu vừa được đọc gần đây.
+   * Kết hợp RAM TTL Cache (5 phút) và phân trang song song theo lô để rút ngắn tối đa thời gian tải.
    */
   async selectReconcileTransactions(options?: {
     partCode?: string;
@@ -1081,30 +1140,57 @@ export const supabaseRelationalStore = {
       // Chỉ select đúng các cột cần thiết cho tính toán tồn kho & phân bổ vị trí kệ (tránh SELECT *)
       const minimalColumns =
         'id, part_id, part_code, part_name, unit, type, quantity, date, person, production_order, location_id, stock_before, stock_after, reason_or_purpose, notes';
-      const resultTxs: Transaction[] = [];
-      let page = 0;
       const pageSize = 1000;
 
-      while (true) {
+      const fetchPage = async (pageIdx: number) => {
         let query = client
           .from('transactions')
           .select(minimalColumns)
           .order('date', { ascending: true })
-          .range(page * pageSize, (page + 1) * pageSize - 1);
+          .range(pageIdx * pageSize, (pageIdx + 1) * pageSize - 1);
 
         if (options?.partCode) {
           query = query.eq('part_code', options.partCode.trim());
         }
+        return query;
+      };
 
-        const { data, error } = await query;
-        if (error) {
-          logSupabaseError('selectReconcileTransactions', error);
-          break;
+      const { data: firstData, error: firstErr } = await fetchPage(0);
+      if (firstErr) {
+        logSupabaseError('selectReconcileTransactions', firstErr);
+        return cachedAllTransactionsData ? cachedAllTransactionsData.data : [];
+      }
+
+      const resultTxs: Transaction[] = (firstData || []).map(mapSupabaseRowToTransaction);
+      if (firstData && firstData.length === pageSize) {
+        let nextPage = 1;
+        const parallelBatchSize = 4;
+        while (nextPage < 50) {
+          const batchPages: number[] = [];
+          for (let i = 0; i < parallelBatchSize && nextPage + i < 50; i++) {
+            batchPages.push(nextPage + i);
+          }
+          const results = await Promise.all(batchPages.map((p) => fetchPage(p)));
+          let reachedEnd = false;
+          for (const res of results) {
+            if (res.error) {
+              logSupabaseError('selectReconcileTransactions', res.error);
+              reachedEnd = true;
+              break;
+            }
+            if (!res.data || res.data.length === 0) {
+              reachedEnd = true;
+              break;
+            }
+            resultTxs.push(...res.data.map(mapSupabaseRowToTransaction));
+            if (res.data.length < pageSize) {
+              reachedEnd = true;
+              break;
+            }
+          }
+          if (reachedEnd) break;
+          nextPage += parallelBatchSize;
         }
-        if (!data || data.length === 0) break;
-        resultTxs.push(...data.map(mapSupabaseRowToTransaction));
-        if (data.length < pageSize) break;
-        page++;
       }
 
       const now = Date.now();
@@ -1133,7 +1219,6 @@ export const supabaseRelationalStore = {
   async selectAllTransactions(forceFresh: boolean = false): Promise<Transaction[]> {
     if (!forceFresh && cachedAllTransactionsData && Date.now() - cachedAllTransactionsData.timestamp < TRANSACTIONS_CACHE_TTL_MS) {
       egressStats.cacheHits++;
-      egressStats.estimatedBytesSaved += JSON.stringify(cachedAllTransactionsData.data).length;
       return cachedAllTransactionsData.data;
     }
 
@@ -1141,6 +1226,8 @@ export const supabaseRelationalStore = {
       const { client, isConfigured } = getActiveSupabaseClient();
       if (!isConfigured || !client) return cachedAllTransactionsData ? cachedAllTransactionsData.data : [];
 
+      const columns =
+        'id, part_id, part_code, part_name, unit, type, quantity, date, person, location_id, production_order, reason_or_purpose, notes, stock_before, stock_after, created_at';
       const allTxs: Transaction[] = [];
       let page = 0;
       const pageSize = 1000;
@@ -1148,7 +1235,7 @@ export const supabaseRelationalStore = {
       while (true) {
         const { data, error } = await client
           .from('transactions')
-          .select('id, part_id, part_code, part_name, unit, type, quantity, date, person, location_id, production_order, reason_or_purpose, notes, stock_before, stock_after, created_at')
+          .select(columns)
           .order('date', { ascending: true })
           .range(page * pageSize, (page + 1) * pageSize - 1);
 
@@ -1177,7 +1264,7 @@ export const supabaseRelationalStore = {
   /**
    * Đồng bộ gia tăng (Incremental Sync) cho Transactions:
    * - Khi khởi động lần đầu (chưa có sinceIso): chỉ tải tối đa `limit` (mặc định 100) giao dịch mới nhất.
-   * - Các lần đồng bộ tiếp theo (có sinceIso): chỉ tải các bản ghi mới phát sinh có `date > sinceIso`.
+   * - Các lần đồng bộ tiếp theo (có sinceIso): tải toàn bộ các bản ghi mới phát sinh có `date >= sinceIso` (hỗ trợ phân trang tự động nếu > 1000 dòng).
    * Cắt giảm 99% Egress so với selectAllTransactions().
    */
   async selectIncrementalTransactions(options?: {
@@ -1188,29 +1275,38 @@ export const supabaseRelationalStore = {
       const { client, isConfigured } = getActiveSupabaseClient();
       if (!isConfigured || !client) return [];
 
-      const limit = options?.limit ?? 100;
+      const maxLimit = options?.limit ?? 2000;
+      const pageSize = Math.min(1000, maxLimit);
       const columns =
         'id, part_id, part_code, part_name, unit, type, quantity, date, person, location_id, production_order, reason_or_purpose, notes, stock_before, stock_after, created_at';
 
-      let query = client
-        .from('transactions')
-        .select(columns)
-        .order('date', { ascending: false })
-        .limit(limit);
+      const result: Transaction[] = [];
+      let page = 0;
 
-      if (options?.sinceIso) {
-        query = query.gt('date', options.sinceIso);
+      while (result.length < maxLimit) {
+        let query = client
+          .from('transactions')
+          .select(columns)
+          .order('date', { ascending: false })
+          .range(page * pageSize, (page + 1) * pageSize - 1);
+
+        if (options?.sinceIso) {
+          query = query.gte('date', options.sinceIso);
+        }
+
+        const { data, error } = await query;
+        if (error) {
+          logSupabaseError('selectIncrementalTransactions', error);
+          break;
+        }
+        if (!data || data.length === 0) break;
+        result.push(...data.map(mapSupabaseRowToTransaction));
+        if (data.length < pageSize || !options?.sinceIso) break;
+        page++;
       }
 
-      const { data, error } = await query;
-      if (error) {
-        logSupabaseError('selectIncrementalTransactions', error);
-        return [];
-      }
-
-      const mapped = (data || []).map(mapSupabaseRowToTransaction);
       egressStats.cacheMisses++;
-      return mapped;
+      return result;
     } catch (err) {
       logSupabaseError('selectIncrementalTransactions catch', err);
       return [];
