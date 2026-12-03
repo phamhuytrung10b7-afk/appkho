@@ -2184,7 +2184,21 @@ export const storageService = {
         contNumber?: string;
       }>;
     }>,
-    voucherMeta?: { voucherCode: string; voucherTitle: string; person: string; dateTime: string }
+    voucherMeta?: {
+      voucherCode: string;
+      voucherTitle: string;
+      person: string;
+      dateTime: string;
+      requestedItems?: Array<{
+        partId: string;
+        partCode: string;
+        partName: string;
+        unit: string;
+        requiredQty: number;
+        exportedQty: number;
+        fifoLocation?: string;
+      }>;
+    }
   ): Promise<{ transactions: Transaction[]; voucher: BomExportVoucher }> {
     const parts = this.getParts();
     const txs = this.getTransactions();
@@ -2192,7 +2206,9 @@ export const storageService = {
     const vouchers = this.getBomExportVouchers();
 
     const newTxs: Transaction[] = [];
-    const newQueueItems: KittingQueueItem[] = [];
+    const queueByPartCode = new Map<string, KittingQueueItem>();
+    const exportedQtyByPartCode = new Map<string, number>();
+    const deductedLocQtyByPart = new Map<string, Map<string, number>>();
     const partsMap = new Map<string, Part>();
     parts.forEach((p) => partsMap.set(p.id, { ...p, locations: p.locations ? [...p.locations] : [] }));
 
@@ -2200,20 +2216,22 @@ export const storageService = {
     const voucherTitle = voucherMeta?.voucherTitle || 'Xuất kho Excel FIFO';
 
     for (const params of items) {
+      if (!params.quantity || params.quantity <= 0) continue;
       const part = partsMap.get(params.partId);
       if (!part) continue;
-      if (params.quantity > part.currentStock) {
+      if (params.quantity - part.currentStock > 0.001) {
         throw new Error(
           `Số lượng xuất (${params.quantity} ${part.unit}) vượt quá tồn kho hiện tại (${part.currentStock} ${part.unit}) cho [${part.code}]!`
         );
       }
 
+      const deductQty = Math.min(part.currentStock, params.quantity);
       const stockBefore = part.currentStock;
-      const stockAfter = stockBefore - params.quantity;
+      const stockAfter = Math.max(0, Math.round((stockBefore - deductQty) * 1000) / 1000);
 
       // Get current locations using stockBefore
       const locs = this.getPartLocations(part);
-      let remainingToDeduct = params.quantity;
+      let remainingToDeduct = deductQty;
       const deductedLocations: Array<{ name: string; qty: number }> = [];
 
       // Clean target location
@@ -2267,10 +2285,11 @@ export const storageService = {
         partName: part.name,
         unit: part.unit,
         type: 'OUT',
-        quantity: params.quantity,
+        quantity: Math.round(deductQty * 1000) / 1000,
         date: params.date || new Date().toISOString(),
         person: params.person,
         productionOrder: params.productionOrder || '',
+        voucherCode: voucherCode,
         reasonOrPurpose: params.reasonOrPurpose || 'Xuất sản xuất FIFO',
         notes: params.notes || '',
         locationId: txLocation,
@@ -2279,61 +2298,223 @@ export const storageService = {
       };
       newTxs.push(newTx);
 
-      const newItem: KittingQueueItem = {
-        id: 'kit-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
-        transactionId: newTx.id,
-        voucherCode: voucherCode,
-        voucherTitle: voucherTitle,
-        sourceBin: params.sourceBin || params.locationId || 'Kho chính',
-        fifoAllocations: params.fifoAllocations,
-        partCode: part.code,
-        partName: part.name,
-        unit: part.unit,
-        rawQuantity: params.quantity,
-        kittedQuantity: 0,
-        scrapQuantity: 0,
-        bufferLocation: 'BUFFER-A1-01',
-        status: 'PENDING_KITTING',
-        createdAt: new Date().toISOString(),
-        operatorName: params.person,
-      };
-      newQueueItems.push(newItem);
+      const pKey = part.code.trim().toLowerCase();
+      exportedQtyByPartCode.set(
+        pKey,
+        Math.round(((exportedQtyByPartCode.get(pKey) || 0) + newTx.quantity) * 1000) / 1000
+      );
+
+      if (!deductedLocQtyByPart.has(pKey)) {
+        deductedLocQtyByPart.set(pKey, new Map<string, number>());
+      }
+      const locMap = deductedLocQtyByPart.get(pKey)!;
+      if (deductedLocations.length > 0) {
+        for (const dl of deductedLocations) {
+          locMap.set(dl.name, Math.round(((locMap.get(dl.name) || 0) + dl.qty) * 1000) / 1000);
+        }
+      } else {
+        const fallbackLoc = targetLoc || 'Kho chính';
+        locMap.set(fallbackLoc, Math.round(((locMap.get(fallbackLoc) || 0) + newTx.quantity) * 1000) / 1000);
+      }
+
+      // Merge into 1 single KittingQueueItem per partCode with combined sourceBin & transactionIds
+      const existingQ = queueByPartCode.get(pKey);
+      const binStr = params.sourceBin || txLocation || 'Kho chính';
+      if (existingQ) {
+        existingQ.rawQuantity = Math.round((existingQ.rawQuantity + newTx.quantity) * 1000) / 1000;
+        if (!existingQ.transactionIds) {
+          existingQ.transactionIds = existingQ.transactionId ? [existingQ.transactionId] : [];
+        }
+        existingQ.transactionIds.push(newTx.id);
+        if (binStr && !existingQ.sourceBin?.split(',').map((s) => s.trim()).includes(binStr)) {
+          existingQ.sourceBin = existingQ.sourceBin ? `${existingQ.sourceBin}, ${binStr}` : binStr;
+        }
+        if (params.fifoAllocations && params.fifoAllocations.length > 0) {
+          existingQ.fifoAllocations = [...(existingQ.fifoAllocations || []), ...params.fifoAllocations];
+        }
+      } else {
+        queueByPartCode.set(pKey, {
+          id: 'kit-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
+          transactionId: newTx.id,
+          transactionIds: [newTx.id],
+          voucherCode: voucherCode,
+          voucherTitle: voucherTitle,
+          sourceBin: binStr,
+          fifoAllocations: params.fifoAllocations ? [...params.fifoAllocations] : undefined,
+          partCode: part.code,
+          partName: part.name,
+          unit: part.unit,
+          rawQuantity: newTx.quantity,
+          kittedQuantity: 0,
+          scrapQuantity: 0,
+          bufferLocation: 'BUFFER-A1-01',
+          status: 'PENDING_KITTING',
+          createdAt: params.date || new Date().toISOString(),
+          operatorName: params.person,
+        });
+      }
     }
 
-    const updatedParts = Array.from(partsMap.values());
-    this.saveParts(updatedParts);
+    const newQueueItems = Array.from(queueByPartCode.values());
 
-    const allTxs = [...newTxs, ...txs];
-    this.saveTransactions(allTxs, newTxs);
+    if (newTxs.length > 0) {
+      const updatedParts = Array.from(partsMap.values());
+      const touchedPartIds = new Set(newTxs.map((t) => t.partId));
+      const affectedParts = updatedParts.filter((p) => touchedPartIds.has(p.id));
+      this.saveParts(updatedParts, affectedParts);
 
-    const updatedQueue = [...newQueueItems, ...queue];
-    this.saveKittingQueue(updatedQueue);
+      const allTxs = [...newTxs, ...txs];
+      this.saveTransactions(allTxs, newTxs);
+    }
+
+    if (newQueueItems.length > 0) {
+      const updatedQueue = [...newQueueItems, ...queue];
+      this.saveKittingQueue(updatedQueue);
+    }
+
+    // Build 1 single consolidated row per partCode on the voucher (supporting both partial & zero-stock backorder items)
+    const formatLocMapSummary = (pKey: string, fallbackLoc?: string, exportedQty: number = 0): string => {
+      const locMap = deductedLocQtyByPart.get(pKey);
+      if (locMap && locMap.size > 0) {
+        return Array.from(locMap.entries())
+          .map(([locName, qty]) => `${locName} (${qty.toLocaleString('vi-VN')})`)
+          .join(', ');
+      }
+      if (fallbackLoc) return fallbackLoc;
+      return exportedQty > 0 ? 'Kho chính' : 'Hết tồn (Chờ xuất bù)';
+    };
+
+    let voucherItems: BomExportVoucherItem[] = [];
+    const round1Items: Array<{ partCode: string; quantity: number; fifoLocation?: string }> = [];
+
+    if (voucherMeta?.requestedItems && voucherMeta.requestedItems.length > 0) {
+      // Merge requestedItems by partCode defensively just in case
+      const mergedReqMap = new Map<string, { partCode: string; partName: string; unit: string; requiredQty: number; fifoLocation?: string }>();
+      for (const ri of voucherMeta.requestedItems) {
+        const pKey = ri.partCode.trim().toLowerCase();
+        const prev = mergedReqMap.get(pKey);
+        if (prev) {
+          prev.requiredQty = Math.round((prev.requiredQty + (Number(ri.requiredQty) || 0)) * 1000) / 1000;
+        } else {
+          mergedReqMap.set(pKey, {
+            partCode: ri.partCode,
+            partName: ri.partName,
+            unit: ri.unit || 'Cái',
+            requiredQty: Math.round((Number(ri.requiredQty) || 0) * 1000) / 1000,
+            fifoLocation: ri.fifoLocation,
+          });
+        }
+      }
+
+      voucherItems = Array.from(mergedReqMap.entries()).map(([pKey, ri]) => {
+        const exportedQty = Math.round((exportedQtyByPartCode.get(pKey) || 0) * 1000) / 1000;
+        const requiredQty = ri.requiredQty;
+        const remainingQty = Math.max(0, Math.round((requiredQty - exportedQty) * 1000) / 1000);
+        const fifoLocation = formatLocMapSummary(pKey, ri.fifoLocation, exportedQty);
+        const status: 'COMPLETED' | 'PARTIAL' | 'PENDING' =
+          remainingQty === 0 ? 'COMPLETED' : exportedQty > 0 ? 'PARTIAL' : 'PENDING';
+
+        if (exportedQty > 0) {
+          round1Items.push({
+            partCode: ri.partCode,
+            quantity: exportedQty,
+            fifoLocation,
+          });
+        }
+
+        return {
+          partCode: ri.partCode,
+          partName: ri.partName,
+          unit: ri.unit,
+          bomQtyPerSet: requiredQty,
+          requiredQty,
+          exportedQty,
+          remainingQty,
+          currentBatchQty: exportedQty,
+          totalQtyOut: exportedQty,
+          fifoLocation,
+          status,
+        };
+      });
+    } else {
+      // Fallback: group newTxs by partCode into 1 row per part
+      const txGroupMap = new Map<string, { partCode: string; partName: string; unit: string; exportedQty: number }>();
+      for (const t of newTxs) {
+        const pKey = t.partCode.trim().toLowerCase();
+        const prev = txGroupMap.get(pKey);
+        if (prev) {
+          prev.exportedQty = Math.round((prev.exportedQty + t.quantity) * 1000) / 1000;
+        } else {
+          txGroupMap.set(pKey, {
+            partCode: t.partCode,
+            partName: t.partName,
+            unit: t.unit || 'Cái',
+            exportedQty: Math.round(t.quantity * 1000) / 1000,
+          });
+        }
+      }
+      voucherItems = Array.from(txGroupMap.entries()).map(([pKey, g]) => {
+        const fifoLocation = formatLocMapSummary(pKey, undefined, g.exportedQty);
+        round1Items.push({ partCode: g.partCode, quantity: g.exportedQty, fifoLocation });
+        return {
+          partCode: g.partCode,
+          partName: g.partName,
+          unit: g.unit,
+          bomQtyPerSet: g.exportedQty,
+          requiredQty: g.exportedQty,
+          exportedQty: g.exportedQty,
+          remainingQty: 0,
+          currentBatchQty: g.exportedQty,
+          totalQtyOut: g.exportedQty,
+          fifoLocation,
+          status: 'COMPLETED',
+        };
+      });
+    }
+
+    const totalQtyRequired = Math.round(voucherItems.reduce((sum, i) => sum + (i.requiredQty || 0), 0) * 1000) / 1000;
+    const totalQtyOut = Math.round(voucherItems.reduce((sum, i) => sum + (i.exportedQty || 0), 0) * 1000) / 1000;
+    const totalQtyRemaining = Math.max(0, Math.round((totalQtyRequired - totalQtyOut) * 1000) / 1000);
+    const overallStatus: 'PARTIAL' | 'COMPLETED' = totalQtyRemaining > 0 ? 'PARTIAL' : 'COMPLETED';
+    const exportDateIso = voucherMeta?.dateTime || new Date().toISOString();
 
     const newVoucher: BomExportVoucher = {
-      id: 'vch-' + Date.now(),
+      id: 'vch-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
       voucherCode,
       modelName: voucherTitle,
       modelQty: 1,
-      dateTime: voucherMeta?.dateTime || new Date().toISOString(),
+      dateTime: exportDateIso,
       person: voucherMeta?.person || 'Thủ kho',
-      notes: 'Xuất kho FIFO qua file Excel',
-      totalPartsCount: newTxs.length,
-      totalQtyOut: newTxs.reduce((sum, t) => sum + t.quantity, 0),
+      notes:
+        overallStatus === 'PARTIAL'
+          ? `Xuất kho FIFO qua file Excel (Đợt 1 - Còn thiếu ${totalQtyRemaining.toLocaleString('vi-VN')} linh kiện chờ xuất bù)`
+          : 'Xuất kho FIFO qua file Excel',
+      totalPartsCount: voucherItems.length,
+      totalQtyRequired,
+      totalQtyOut,
+      totalQtyRemaining,
       voucherType: 'EXCEL',
-      status: 'ACTIVE',
-      items: newTxs.map((t) => ({
-        partCode: t.partCode,
-        partName: t.partName,
-        unit: t.unit,
-        bomQtyPerSet: t.quantity,
-        totalQtyOut: t.quantity,
-        fifoLocation: t.locationId || 'Kho chính',
-      })),
+      status: overallStatus,
+      dispatchRounds: 1,
+      roundsHistory: [
+        {
+          roundNumber: 1,
+          dateTime: exportDateIso,
+          person: voucherMeta?.person || 'Thủ kho',
+          notes:
+            overallStatus === 'PARTIAL'
+              ? `Đợt 1 qua Excel (Còn thiếu ${totalQtyRemaining.toLocaleString('vi-VN')} linh kiện chờ xuất bù)`
+              : 'Đã xuất đủ 100% qua Excel trong đợt 1',
+          items: round1Items,
+        },
+      ],
+      items: voucherItems,
       createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     };
     vouchers.unshift(newVoucher);
-    localStorage.setItem(BOM_VOUCHERS_KEY, JSON.stringify(vouchers));
-    supabaseKeyStore.set(STORAGE_KEYS.BOM_VOUCHERS, vouchers);
+    this.saveBomExportVouchers(vouchers);
+    await this.flushBomAndKittingToCloud();
 
     return { transactions: newTxs, voucher: newVoucher };
   },
@@ -6355,25 +6536,32 @@ export const storageService = {
       queueUpdated = true;
     }
 
-    // Tìm các giao dịch xuất theo BOM trong phạm vi thời gian chỉ định
+    // Tìm các giao dịch xuất theo BOM trong phạm vi thời gian chỉ định (loại trừ phiếu xuất qua file Excel)
     const bomTxs = txs.filter((t) => {
       if (t.type !== 'OUT') return false;
       const tTime = new Date(t.date).getTime();
       if (!isNaN(tTime) && tTime < cutoffTime) return false;
 
+      const vUpper = (t.voucherCode || '').trim().toUpperCase();
+      const notesUpper = (t.notes || '').toUpperCase();
+      const reasonUpper = (t.reasonOrPurpose || '').toUpperCase();
+      if (vUpper.startsWith('PXK-EXCEL-') || notesUpper.includes('PXK-EXCEL-') || reasonUpper.includes('EXCEL')) {
+        return false;
+      }
+
       const pxkMatch = (t.voucherCode || '').trim().match(/(PXK-BOM-\d{8}-\d{3})/i) || (t.notes || '').match(/(PXK-BOM-\d{8}-\d{3})/i);
       if (pxkMatch && rolledBackOrDeletedCodes.has(pxkMatch[1].toUpperCase())) {
         return false;
       }
-      if (t.voucherCode && rolledBackOrDeletedCodes.has(t.voucherCode.trim().toUpperCase())) {
+      if (vUpper && rolledBackOrDeletedCodes.has(vUpper)) {
         return false;
       }
 
       return (
         !!pxkMatch ||
         !!t.voucherCode ||
-        t.notes?.toUpperCase().includes('MODEL') ||
-        (t.reasonOrPurpose && t.reasonOrPurpose.includes('BOM')) ||
+        notesUpper.includes('MODEL') ||
+        reasonUpper.includes('BOM') ||
         t.productionOrder?.toUpperCase().includes('SHA')
       );
     });

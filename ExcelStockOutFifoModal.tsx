@@ -1,9 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Part, AppSettings, BomExportVoucher } from './types';
+import { Part, AppSettings, BomExportVoucherItem } from './types';
 import { storageService } from './storage';
 import { soundEffects } from './soundEffects';
 import {
   parseStockOutExcel,
+  calculatePartFifoAllocation,
   StockOutExcelItem,
   ParsedStockOutResult,
   downloadSampleStockOutExcel,
@@ -16,18 +17,13 @@ import {
   CheckCircle2,
   AlertTriangle,
   AlertCircle,
-  Package,
-  ArrowUpRight,
-  Calendar,
-  User,
-  MapPin,
-  Download,
-  Search,
   Zap,
-  Clock,
   Printer,
   RefreshCw,
   Info,
+  MapPin,
+  Download,
+  Search,
 } from 'lucide-react';
 import { SearchableSelect } from './SearchableSelect';
 import { printHtml } from './printHelper';
@@ -50,8 +46,51 @@ const getNowLocalDateTime = () => {
 const generateDefaultVoucherCode = () => {
   const todayStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
   const vouchers = storageService.getBomExportVouchers();
-  const count = vouchers.filter((v) => v.createdAt?.startsWith(new Date().toISOString().slice(0, 10))).length + 1;
-  return `PXK-EXCEL-${todayStr}-${String(count).padStart(3, '0')}`;
+  const queue = storageService.getKittingQueue();
+  const deletedCodes = storageService.getDeletedBomVoucherCodes();
+  const used = new Set<string>();
+  vouchers.forEach((v) => {
+    if (v.voucherCode?.trim()) used.add(v.voucherCode.trim().toUpperCase());
+  });
+  queue.forEach((q) => {
+    if (q.voucherCode?.trim()) used.add(q.voucherCode.trim().toUpperCase());
+  });
+  deletedCodes.forEach((c) => {
+    if (c?.trim()) used.add(c.trim().toUpperCase());
+  });
+  let seq = 1;
+  while (used.has(`PXK-EXCEL-${todayStr}-${String(seq).padStart(3, '0')}`)) {
+    seq++;
+  }
+  return `PXK-EXCEL-${todayStr}-${String(seq).padStart(3, '0')}`;
+};
+
+const formatMultiLocationSummary = (
+  allocations: FifoLotAllocation[],
+  matchedPart?: Part,
+  exportQty: number = 0
+): string => {
+  if (allocations && allocations.length > 0) {
+    const byLoc = new Map<string, number>();
+    for (const alloc of allocations) {
+      if (alloc.allocatedQty <= 0) continue;
+      const locName = (alloc.locationName || 'Kho chính').trim();
+      byLoc.set(locName, Math.round(((byLoc.get(locName) || 0) + alloc.allocatedQty) * 1000) / 1000);
+    }
+    if (byLoc.size > 0) {
+      return Array.from(byLoc.entries())
+        .map(([locName, qty]) => `${locName} (${qty.toLocaleString('vi-VN')})`)
+        .join(', ');
+    }
+  }
+  if (exportQty > 0 && matchedPart) {
+    const activeLocs = storageService.getPartLocations(matchedPart).filter((l) => l.quantity > 0);
+    if (activeLocs.length > 0) {
+      return activeLocs.map((l) => l.locationName).join(', ');
+    }
+    return matchedPart.location || 'Kho chính';
+  }
+  return 'Hết tồn (Chờ xuất bù)';
 };
 
 export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
@@ -82,33 +121,37 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
     settings.stockOutPurposes?.[0] || 'Sản xuất theo đơn hàng'
   );
   const [dateTime, setDateTime] = useState(getNowLocalDateTime());
-  const [generalNotes, setGeneralNotes] = useState('');
 
-  // Customizable Voucher Code & Title (Người dùng có thể tự đặt tên để dễ nhận biết lúc bóc tách)
+  // Customizable Voucher Code & Title
   const [customVoucherCode, setCustomVoucherCode] = useState(generateDefaultVoucherCode);
   const [customVoucherTitle, setCustomVoucherTitle] = useState('');
 
   // Editable items
   const [items, setItems] = useState<StockOutExcelItem[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
   const [successReport, setSuccessReport] = useState<{
     voucherCode: string;
     voucherTitle: string;
+    status: 'PARTIAL' | 'COMPLETED';
     totalExportedParts: number;
+    totalQtyRequired: number;
     totalQuantity: number;
-    items: Array<{
-      partCode: string;
-      partName: string;
-      unit: string;
-      bomQtyPerSet: number;
-      totalQtyOut: number;
-      fifoLocation: string;
-    }>;
+    totalQtyRemaining: number;
+    items: BomExportVoucherItem[];
     person: string;
     dateTime: string;
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setCustomVoucherCode(generateDefaultVoucherCode());
+      setDateTime(getNowLocalDateTime());
+      setSuccessReport(null);
+    }
+  }, [isOpen]);
 
   useEffect(() => {
     if (initialFile) {
@@ -124,10 +167,8 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
       const result = await parseStockOutExcel(selectedFile, parts);
       setParsedData(result);
       setItems(result.items);
-      if (!customVoucherTitle) {
-        const cleanName = selectedFile.name.replace(/\.[^/.]+$/, '');
-        setCustomVoucherTitle(`Xuất theo file: ${cleanName}`);
-      }
+      const cleanName = selectedFile.name.replace(/\.[^/.]+$/, '');
+      setCustomVoucherTitle(`Xuất theo file: ${cleanName}`);
       soundEffects.playSuccessTingTing();
     } catch (err: any) {
       soundEffects.playErrorBuzzer();
@@ -156,122 +197,150 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
     );
   };
 
-  const handleToggleSelectAll = (select: boolean) => {
+  const handleToggleSelectAll = (select: boolean, onlyEnough: boolean = false) => {
     setItems((prev) =>
-      prev.map((item) => (item.isValid ? { ...item, selected: select } : item))
+      prev.map((item) => {
+        if (!item.isValid) return item;
+        if (onlyEnough) {
+          return { ...item, selected: item.hasEnoughStock };
+        }
+        return { ...item, selected: select };
+      })
     );
   };
 
-  // Update item requested quantity & recompute FIFO
-  const handleUpdateItemQty = (id: string, newQty: number) => {
+  // Update requested quantity ("SL Đề Nghị") & recompute exportable qty, shortage, and FIFO multi-locations
+  const handleUpdateItemQty = (id: string, newQtyRaw: number) => {
+    const newQty = Math.max(0, Math.round((newQtyRaw || 0) * 1000) / 1000);
     setItems((prev) =>
       prev.map((item) => {
         if (item.id !== id) return item;
-        const currentStock = item.matchedPart ? item.matchedPart.currentStock : 0;
+        const currentStock = item.matchedPart ? Math.max(0, item.matchedPart.currentStock) : 0;
         const hasEnoughStock = Boolean(item.matchedPart && currentStock >= newQty && newQty > 0);
-        const shortageQty = item.matchedPart ? Math.max(0, newQty - currentStock) : newQty;
-        const isValid = Boolean(item.matchedPart && hasEnoughStock && newQty > 0);
+        const exportQtyThisRound = item.matchedPart && newQty > 0 ? Math.min(currentStock, newQty) : 0;
+        const remainingQty = Math.max(0, Math.round((newQty - exportQtyThisRound) * 1000) / 1000);
+        const isValid = Boolean(item.matchedPart && newQty > 0);
 
-        // Recompute allocations
-        let fifoAllocations: FifoLotAllocation[] = [];
-        if (item.matchedPart && newQty > 0) {
-          const fifoLots = storageService.getPartFifoLots(item.matchedPart.id);
-          const activeLots = fifoLots.filter((lot) => lot.remainingQty > 0);
-          let remainingNeed = newQty;
-
-          for (const lot of activeLots) {
-            if (remainingNeed <= 0) break;
-            const allocQty = Math.min(lot.remainingQty, remainingNeed);
-            fifoAllocations.push({
-              lotId: lot.id,
-              contNumber: lot.contNumber,
-              locationName: lot.locationName || item.matchedPart.location?.split(',')[0]?.split('(')[0]?.trim() || 'Kho chính',
-              importDate: lot.importDate,
-              availableQty: lot.remainingQty,
-              allocatedQty: allocQty,
-            });
-            remainingNeed -= allocQty;
-          }
-
-          if (remainingNeed > 0 && item.matchedPart.currentStock >= newQty) {
-            fifoAllocations.push({
-              lotId: `fallback-${item.matchedPart.id}`,
-              contNumber: 'Tồn Kho Vị Trí',
-              locationName: item.matchedPart.location?.split(',')[0]?.split('(')[0]?.trim() || 'Kho chính',
-              importDate: item.matchedPart.createdAt || new Date().toISOString(),
-              availableQty: item.matchedPart.currentStock,
-              allocatedQty: remainingNeed,
-            });
-          }
-        }
+        const fifoResult = item.matchedPart && exportQtyThisRound > 0
+          ? calculatePartFifoAllocation(item.matchedPart, exportQtyThisRound)
+          : { allocations: [], totalAllocated: 0, hasEnough: false };
 
         return {
           ...item,
           quantity: newQty,
+          exportQtyThisRound,
+          remainingQty,
           hasEnoughStock,
-          shortageQty,
+          shortageQty: remainingQty,
           isValid,
-          fifoAllocations,
-          errorMessage: !hasEnoughStock ? `Thiếu ${shortageQty.toLocaleString('vi-VN')} ${item.unit}` : undefined,
+          selected: isValid ? item.selected : false,
+          fifoAllocations: fifoResult.allocations,
+          errorMessage: !item.matchedPart
+            ? 'Mã không tồn tại trong kho'
+            : newQty <= 0
+            ? 'Số lượng xuất phải lớn hơn 0'
+            : !hasEnoughStock
+            ? `Thiếu ${remainingQty.toLocaleString('vi-VN')} ${item.unit} (Chờ xuất bù)`
+            : undefined,
         };
       })
     );
   };
 
-  // Print voucher helper
+  // Update actual quantity to export in this round ("SL Xuất Đợt Này")
+  const handleUpdateExportQtyThisRound = (id: string, newExportRaw: number) => {
+    setItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== id || !item.matchedPart) return item;
+        const currentStock = Math.max(0, item.matchedPart.currentStock);
+        const maxExportable = Math.min(currentStock, item.quantity);
+        const clamped = Math.max(0, Math.min(Math.round((newExportRaw || 0) * 1000) / 1000, maxExportable));
+        const remainingQty = Math.max(0, Math.round((item.quantity - clamped) * 1000) / 1000);
+
+        const fifoResult = clamped > 0
+          ? calculatePartFifoAllocation(item.matchedPart, clamped)
+          : { allocations: [], totalAllocated: 0, hasEnough: false };
+
+        return {
+          ...item,
+          exportQtyThisRound: clamped,
+          remainingQty,
+          shortageQty: remainingQty,
+          fifoAllocations: fifoResult.allocations,
+          errorMessage: remainingQty > 0
+            ? `Thiếu ${remainingQty.toLocaleString('vi-VN')} ${item.unit} (Chờ xuất bù)`
+            : undefined,
+        };
+      })
+    );
+  };
+
+  // Print voucher helper (shows Cần Xuất, Đã Thực Xuất, Chờ Xuất Bù, and multi-location shelf summary on 1 row per part)
   const handlePrintCurrentVoucher = () => {
     if (!successReport) return;
+    const isPartial = successReport.status === 'PARTIAL' || successReport.totalQtyRemaining > 0;
     const html = `
-      <div style="padding: 24px; font-family: 'Segoe UI', Arial, sans-serif; max-width: 800px; margin: 0 auto; color: #0f172a;">
+      <div style="padding: 24px; font-family: 'Segoe UI', Arial, sans-serif; max-width: 900px; margin: 0 auto; color: #0f172a;">
         <div style="text-align: center; border-bottom: 3px double #1e3a8a; padding-bottom: 12px; margin-bottom: 20px;">
-          <h2 style="margin: 0; font-size: 20px; font-weight: 800; text-transform: uppercase; color: #1e3a8a; letter-spacing: 0.5px;">PHIẾU XUẤT KHO & SOẠN HÀNG (FIFO)</h2>
-          <p style="margin: 4px 0 0 0; font-size: 15px; font-family: monospace; font-weight: bold; color: #1e40af;">[ MÃ PHIẾU: ${successReport.voucherCode} ]</p>
-          <p style="margin: 4px 0 0 0; font-size: 13px; color: #475569; font-style: italic;">Phiếu xuất kho theo danh sách Excel - Phân bổ chuẩn FIFO</p>
+          <h2 style="margin: 0; font-size: 20px; font-weight: 800; text-transform: uppercase; color: #1e3a8a; letter-spacing: 0.5px;">PHIẾU XUẤT KHO & SOẠN HÀNG THEO FILE EXCEL (FIFO)</h2>
+          <p style="margin: 4px 0 0 0; font-size: 14px; font-family: monospace; font-weight: bold; color: #1e40af;">[ MÃ PHIẾU: ${successReport.voucherCode} ${isPartial ? '- ĐANG XUẤT BÙ' : '- ĐÃ HOÀN THÀNH'} ]</p>
+          <p style="margin: 4px 0 0 0; font-size: 13px; color: #475569; font-style: italic;">Quản Lý Kho Linh Kiện - Xuất Kho Từng Phần / Xuất Bù Nối Đuôi Chuẩn FIFO</p>
         </div>
 
         <table style="width: 100%; font-size: 13px; margin-bottom: 20px; border-collapse: collapse;">
           <tr>
             <td style="padding: 6px 0;"><strong>Tên Phiếu / Ghi Chú:</strong> <span style="font-size: 14px; font-weight: bold; color: #1e40af;">${successReport.voucherTitle}</span></td>
-            <td style="padding: 6px 0; text-align: right;"><strong>Tổng Số Lượng:</strong> <span style="font-size: 16px; font-weight: 900; color: #be185d;">${successReport.totalQuantity.toLocaleString('vi-VN')}</span></td>
+            <td style="padding: 6px 0; text-align: right;"><strong>Tổng Đã Xuất / Cần Xuất:</strong> <span style="font-size: 15px; font-weight: 900; color: #15803d;">${successReport.totalQuantity.toLocaleString('vi-VN')}</span> / <strong>${successReport.totalQtyRequired.toLocaleString('vi-VN')}</strong></td>
           </tr>
           <tr>
             <td style="padding: 6px 0;"><strong>Thời Gian Xuất:</strong> ${new Date(successReport.dateTime).toLocaleString('vi-VN')}</td>
             <td style="padding: 6px 0; text-align: right;"><strong>Người Lập / Xuất:</strong> ${successReport.person}</td>
           </tr>
+          <tr>
+            <td style="padding: 6px 0;"><strong>Trạng Thái Phiếu:</strong> <span style="font-weight: bold; color: ${isPartial ? '#b45309' : '#15803d'};">${isPartial ? `ĐANG XUẤT BÙ (Còn thiếu ${successReport.totalQtyRemaining.toLocaleString('vi-VN')})` : 'ĐÃ HOÀN THÀNH 100%'}</span></td>
+            <td style="padding: 6px 0; text-align: right;"><strong>Số Mã Linh Kiện:</strong> ${successReport.totalExportedParts} mã</td>
+          </tr>
         </table>
 
-        <table style="width: 100%; border-collapse: collapse; font-size: 12px; border: 1px solid #cbd5e1;">
+        <table style="width: 100%; border-collapse: collapse; font-size: 11px; border: 1px solid #cbd5e1;">
           <thead>
             <tr style="background-color: #f1f5f9; color: #0f172a; font-weight: bold; text-align: left;">
-              <th style="border: 1px solid #cbd5e1; padding: 8px; text-align: center; width: 35px;">STT</th>
-              <th style="border: 1px solid #cbd5e1; padding: 8px; width: 140px;">Mã Linh Kiện</th>
-              <th style="border: 1px solid #cbd5e1; padding: 8px;">Tên Linh Kiện</th>
-              <th style="border: 1px solid #cbd5e1; padding: 8px; text-align: center; width: 45px;">ĐVT</th>
-              <th style="border: 1px solid #cbd5e1; padding: 8px; text-align: right; width: 85px; color: #15803d; background-color: #f0fdf4;">SL Đề Nghị</th>
-              <th style="border: 1px solid #cbd5e1; padding: 8px; color: #1e40af; background-color: #eff6ff;">Vị Trí Kệ Soạn Hàng (FIFO)</th>
-              <th style="border: 1px solid #cbd5e1; padding: 8px; text-align: center; width: 65px;">Đã Lấy</th>
+              <th style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; width: 32px;">STT</th>
+              <th style="border: 1px solid #cbd5e1; padding: 6px; width: 130px;">Mã Linh Kiện</th>
+              <th style="border: 1px solid #cbd5e1; padding: 6px;">Tên Linh Kiện</th>
+              <th style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; width: 42px;">ĐVT</th>
+              <th style="border: 1px solid #cbd5e1; padding: 6px; text-align: right; width: 72px;">Cần Xuất</th>
+              <th style="border: 1px solid #cbd5e1; padding: 6px; text-align: right; width: 78px; color: #15803d; background-color: #f0fdf4;">Đã Thực Xuất</th>
+              <th style="border: 1px solid #cbd5e1; padding: 6px; text-align: right; width: 78px; color: #be123c; background-color: #fff1f2;">Chờ Xuất Bù</th>
+              <th style="border: 1px solid #cbd5e1; padding: 6px; color: #1e40af; background-color: #eff6ff;">Vị Trí Kệ Lấy Hàng (FIFO)</th>
+              <th style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; width: 52px;">Đã Lấy</th>
             </tr>
           </thead>
           <tbody>
             ${successReport.items
-              .map(
-                (item, idx) => `
-              <tr style="border-bottom: 1px solid #e2e8f0;">
-                <td style="border: 1px solid #cbd5e1; padding: 8px; text-align: center; font-weight: bold;">${idx + 1}</td>
-                <td style="border: 1px solid #cbd5e1; padding: 8px; font-family: monospace; font-weight: bold; color: #1d4ed8;">${item.partCode}</td>
-                <td style="border: 1px solid #cbd5e1; padding: 8px;">${item.partName}</td>
-                <td style="border: 1px solid #cbd5e1; padding: 8px; text-align: center;">${item.unit}</td>
-                <td style="border: 1px solid #cbd5e1; padding: 8px; text-align: right; font-weight: bold; color: #15803d; background-color: #f0fdf4;">${item.totalQtyOut.toLocaleString('vi-VN')}</td>
-                <td style="border: 1px solid #cbd5e1; padding: 8px; font-weight: bold; color: #1e40af; background-color: #eff6ff;">📍 ${item.fifoLocation}</td>
-                <td style="border: 1px solid #cbd5e1; padding: 8px; text-align: center;">[ &nbsp; ]</td>
-              </tr>
-            `
-              )
+              .map((item, idx) => {
+                const req = item.requiredQty ?? item.bomQtyPerSet ?? item.totalQtyOut ?? 0;
+                const exp = item.exportedQty ?? item.totalQtyOut ?? 0;
+                const rem = item.remainingQty ?? Math.max(0, req - exp);
+                return `
+                  <tr style="border-bottom: 1px solid #e2e8f0; ${idx % 2 === 1 ? 'background-color: #f8fafc;' : ''}">
+                    <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; font-weight: bold;">${idx + 1}</td>
+                    <td style="border: 1px solid #cbd5e1; padding: 6px; font-family: monospace; font-weight: bold; color: #1d4ed8;">${item.partCode}</td>
+                    <td style="border: 1px solid #cbd5e1; padding: 6px; font-weight: 600;">${item.partName}</td>
+                    <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${item.unit}</td>
+                    <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: right; font-weight: bold;">${req.toLocaleString('vi-VN')}</td>
+                    <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: right; font-weight: bold; color: #15803d; background-color: #f0fdf4;">${exp.toLocaleString('vi-VN')}</td>
+                    <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: right; font-weight: bold; color: ${rem > 0 ? '#be123c' : '#15803d'}; background-color: ${rem > 0 ? '#fff1f2' : '#f0fdf4'};">${rem > 0 ? `-${rem.toLocaleString('vi-VN')}` : '0 (Đủ)'}</td>
+                    <td style="border: 1px solid #cbd5e1; padding: 6px; font-weight: bold; color: #1e40af; background-color: #eff6ff;">📍 ${item.fifoLocation}</td>
+                    <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; font-size: 10px; color: #94a3b8;">[ &nbsp; ]</td>
+                  </tr>
+                `;
+              })
               .join('')}
           </tbody>
         </table>
 
-        <div style="display: flex; justify-content: space-between; margin-top: 36px; padding: 0 20px; font-size: 13px; text-align: center;">
+        <div style="display: flex; justify-content: space-between; margin-top: 36px; padding: 0 20px; font-size: 13px; text-align: center; page-break-inside: avoid;">
           <div>
             <p style="margin: 0; font-weight: bold;">Người Lập Phiếu</p>
             <p style="margin: 4px 0 0 0; font-size: 11px; color: #64748b;">(Ký, ghi rõ họ tên)</p>
@@ -296,11 +365,13 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
     printHtml(html);
   };
 
-  // Confirm stock out according to FIFO
+  // Confirm stock out according to FIFO (supports full, partial & zero-stock backorder like BOM)
   const handleConfirmStockOut = async () => {
+    if (isSubmittingRef.current) return;
+
     const selectedItems = items.filter((i) => i.selected && i.isValid && i.matchedPart);
     if (selectedItems.length === 0) {
-      alert('Vui lòng chọn ít nhất một linh kiện hợp lệ có đủ tồn kho để xuất!');
+      alert('Vui lòng chọn ít nhất một linh kiện hợp lệ để xuất hoặc tạo phiếu chờ xuất bù!');
       return;
     }
 
@@ -309,13 +380,26 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
       return;
     }
 
+    // Check aggregated export qty per part against currentStock
+    for (const item of selectedItems) {
+      if (!item.matchedPart) continue;
+      if (item.exportQtyThisRound - item.matchedPart.currentStock > 0.001) {
+        alert(
+          `SL xuất đợt này cho [${item.partCode}] (${item.exportQtyThisRound.toLocaleString('vi-VN')} ${item.unit}) vượt quá tồn kho hiện tại (${item.matchedPart.currentStock.toLocaleString('vi-VN')} ${item.unit})!`
+        );
+        return;
+      }
+    }
+
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
-    let totalQtyOut = 0;
     const nowIso = new Date(dateTime).toISOString();
     const finalVoucherCode = (customVoucherCode.trim() || generateDefaultVoucherCode()).toUpperCase();
     const finalVoucherTitle = customVoucherTitle.trim() || (file ? `Xuất theo file: ${file.name}` : 'Phiếu Xuất Kho Excel');
 
     try {
+      await storageService.syncBomVoucherCodesFromCloud();
+
       const batchItems: Array<{
         partId: string;
         quantity: number;
@@ -336,85 +420,99 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
         }>;
       }> = [];
 
-      const voucherItems: Array<{
+      const requestedItems: Array<{
+        partId: string;
         partCode: string;
         partName: string;
         unit: string;
-        bomQtyPerSet: number;
-        totalQtyOut: number;
-        fifoLocation: string;
+        requiredQty: number;
+        exportedQty: number;
+        fifoLocation?: string;
       }> = [];
 
       for (const item of selectedItems) {
         if (!item.matchedPart) continue;
+        const qtyToExport = Math.max(0, item.exportQtyThisRound);
+        const shortage = Math.max(0, Math.round((item.quantity - qtyToExport) * 1000) / 1000);
 
-        if (item.fifoAllocations && item.fifoAllocations.length > 0) {
-          for (const alloc of item.fifoAllocations) {
-            if (alloc.allocatedQty <= 0) continue;
+        if (qtyToExport > 0) {
+          if (item.fifoAllocations && item.fifoAllocations.length > 0) {
+            let remainingToPush = qtyToExport;
+            for (const alloc of item.fifoAllocations) {
+              if (remainingToPush <= 0) break;
+              const takeQty = Math.round(Math.min(alloc.allocatedQty, remainingToPush) * 1000) / 1000;
+              if (takeQty <= 0) continue;
+              batchItems.push({
+                partId: item.matchedPart.id,
+                quantity: takeQty,
+                date: nowIso,
+                person: person.trim(),
+                productionOrder: productionOrder.trim() || 'LSX-XUAT-EXCEL',
+                reasonOrPurpose: purpose.trim() || 'Xuất theo file Excel (FIFO)',
+                notes: `[${finalVoucherCode}] Xuất FIFO từ ${alloc.locationName} (${alloc.contNumber})${shortage > 0 ? ` (Nợ bù: ${shortage} ${item.unit})` : ''}`,
+                locationId: alloc.locationName,
+                voucherCode: finalVoucherCode,
+                voucherTitle: finalVoucherTitle,
+                sourceBin: alloc.locationName,
+                fifoAllocations: [{ ...alloc, allocatedQty: takeQty }],
+              });
+              remainingToPush = Math.max(0, Math.round((remainingToPush - takeQty) * 1000) / 1000);
+            }
+          } else {
+            const activeLocs = storageService.getPartLocations(item.matchedPart).filter((l) => l.quantity > 0);
+            const firstActive = activeLocs[0]?.locationName || 'Kho chính';
             batchItems.push({
               partId: item.matchedPart.id,
-              quantity: alloc.allocatedQty,
+              quantity: qtyToExport,
               date: nowIso,
               person: person.trim(),
               productionOrder: productionOrder.trim() || 'LSX-XUAT-EXCEL',
               reasonOrPurpose: purpose.trim() || 'Xuất theo file Excel (FIFO)',
-              notes: `Xuất FIFO từ ${alloc.locationName} (${alloc.contNumber}) - Phiếu: ${finalVoucherCode}`,
-              locationId: alloc.locationName,
+              notes: `[${finalVoucherCode}] Xuất kho FIFO từ file Excel${shortage > 0 ? ` (Nợ bù: ${shortage} ${item.unit})` : ''}`,
+              locationId: firstActive,
               voucherCode: finalVoucherCode,
               voucherTitle: finalVoucherTitle,
-              sourceBin: alloc.locationName,
-              fifoAllocations: [alloc],
+              sourceBin: firstActive,
+              fifoAllocations: item.fifoAllocations,
             });
           }
-        } else {
-          const activeLocs = storageService.getPartLocations(item.matchedPart);
-          const firstActive = activeLocs[0]?.locationName || 'Kho chính';
-          batchItems.push({
-            partId: item.matchedPart.id,
-            quantity: item.quantity,
-            date: nowIso,
-            person: person.trim(),
-            productionOrder: productionOrder.trim() || 'LSX-XUAT-EXCEL',
-            reasonOrPurpose: purpose.trim() || 'Xuất theo file Excel (FIFO)',
-            notes: `Xuất kho FIFO từ file Excel - Phiếu: ${finalVoucherCode}`,
-            locationId: firstActive,
-            voucherCode: finalVoucherCode,
-            voucherTitle: finalVoucherTitle,
-            sourceBin: firstActive,
-            fifoAllocations: item.fifoAllocations,
-          });
         }
 
-        totalQtyOut += item.quantity;
+        const fifoLocSummary = formatMultiLocationSummary(
+          item.fifoAllocations,
+          item.matchedPart,
+          qtyToExport
+        );
 
-        const fifoLocSummary = item.fifoAllocations && item.fifoAllocations.length > 0
-          ? item.fifoAllocations.map((a) => `${a.locationName} (${a.allocatedQty})`).join(', ')
-          : (item.matchedPart.location || 'Kho chính');
-
-        voucherItems.push({
-          partCode: item.partCode,
-          partName: item.partName,
-          unit: item.unit,
-          bomQtyPerSet: item.quantity,
-          totalQtyOut: item.quantity,
+        requestedItems.push({
+          partId: item.matchedPart.id,
+          partCode: item.matchedPart.code,
+          partName: item.partName || item.matchedPart.name,
+          unit: item.matchedPart.unit || item.unit || 'Cái',
+          requiredQty: item.quantity,
+          exportedQty: qtyToExport,
           fifoLocation: fifoLocSummary,
         });
       }
 
-      await storageService.batchAddStockOutFifo(batchItems, {
+      const { voucher } = await storageService.batchAddStockOutFifo(batchItems, {
         voucherCode: finalVoucherCode,
         voucherTitle: finalVoucherTitle,
         person: person.trim(),
         dateTime: nowIso,
+        requestedItems,
       });
 
       soundEffects.playSuccessTingTing();
       setSuccessReport({
-        voucherCode: finalVoucherCode,
-        voucherTitle: finalVoucherTitle,
-        totalExportedParts: selectedItems.length,
-        totalQuantity: Math.round(totalQtyOut * 100) / 100,
-        items: voucherItems,
+        voucherCode: voucher.voucherCode,
+        voucherTitle: voucher.modelName,
+        status: voucher.status === 'PARTIAL' ? 'PARTIAL' : 'COMPLETED',
+        totalExportedParts: voucher.items.length,
+        totalQtyRequired: voucher.totalQtyRequired || 0,
+        totalQuantity: voucher.totalQtyOut || 0,
+        totalQtyRemaining: voucher.totalQtyRemaining || 0,
+        items: voucher.items,
         person: person.trim(),
         dateTime: nowIso,
       });
@@ -424,6 +522,7 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
       soundEffects.playErrorBuzzer();
       alert(`Lỗi trong quá trình xuất kho FIFO: ${err.message || 'Lỗi không xác định'}`);
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -439,15 +538,19 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
 
     if (!matchesSearch) return false;
 
-    if (filterType === 'enough') return item.hasEnoughStock;
-    if (filterType === 'shortage') return !item.hasEnoughStock;
+    if (filterType === 'enough') return item.remainingQty === 0 && item.isValid;
+    if (filterType === 'shortage') return item.remainingQty > 0 && item.isValid;
     return true;
   });
 
-  const selectedCount = items.filter((i) => i.selected && i.isValid).length;
-  const totalSelectedQty = items
-    .filter((i) => i.selected && i.isValid)
-    .reduce((sum, i) => sum + i.quantity, 0);
+  const selectedValidItems = items.filter((i) => i.selected && i.isValid);
+  const selectedCount = selectedValidItems.length;
+  const totalSelectedExportQty = Math.round(
+    selectedValidItems.reduce((sum, i) => sum + i.exportQtyThisRound, 0) * 1000
+  ) / 1000;
+  const totalSelectedRemainingQty = Math.round(
+    selectedValidItems.reduce((sum, i) => sum + i.remainingQty, 0) * 1000
+  ) / 1000;
 
   const staffOptions = (settings.staffList && settings.staffList.length > 0)
     ? settings.staffList
@@ -468,11 +571,11 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
                   XUẤT KHO THEO FILE EXCEL (ƯU TIÊN FIFO)
                 </h3>
                 <span className="px-2 py-0.5 bg-amber-400 text-slate-900 text-[10px] font-black rounded-md uppercase">
-                  FIFO #1 Nhập Trước Xuất Trước
+                  Hỗ trợ xuất thiếu & Xuất bù
                 </span>
               </div>
               <p className="text-xs text-blue-100 mt-0.5">
-                Nhận: STT (Cột 1) • Mã VT (Cột 2) • Tên VT (Cột 3) • ĐVT (Cột 4) • SL Đề Nghị (Cột 5: Số lượng xuất kho) • Tự động quét đối soát Kệ & Lô FIFO
+                Tự động gộp mã trùng & nhiều vị trí lấy thành 1 dòng • Cho phép xuất theo tồn thực tế và lưu vết Chờ xuất bù giống BOM
               </p>
             </div>
           </div>
@@ -501,19 +604,29 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
         <div className="flex-1 overflow-y-auto p-5 space-y-5 bg-slate-50/50">
           {/* Success Banner if exported */}
           {successReport && (
-            <div className="p-5 bg-blue-50 border-2 border-blue-400 rounded-2xl text-blue-950 space-y-4 animate-in fade-in zoom-in-95 shadow-sm">
+            <div className={`p-5 border-2 rounded-2xl space-y-4 animate-in fade-in zoom-in-95 shadow-sm ${
+              successReport.totalQtyRemaining > 0
+                ? 'bg-amber-50 border-amber-400 text-amber-950'
+                : 'bg-blue-50 border-blue-400 text-blue-950'
+            }`}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center space-x-3">
-                  <CheckCircle2 className="w-7 h-7 text-emerald-600 shrink-0" />
+                  {successReport.totalQtyRemaining > 0 ? (
+                    <AlertTriangle className="w-7 h-7 text-amber-600 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="w-7 h-7 text-emerald-600 shrink-0" />
+                  )}
                   <div>
-                    <h4 className="font-extrabold text-base text-blue-950">
-                      🎉 ĐÃ XUẤT KHO FIFO & TẠO PHIẾU XUẤT THÀNH CÔNG!
+                    <h4 className="font-extrabold text-base">
+                      {successReport.totalQtyRemaining > 0
+                        ? '⚠️ ĐÃ XUẤT KHO ĐỢT 1 & LƯU PHIẾU XUẤT BÙ THÀNH CÔNG!'
+                        : '🎉 ĐÃ XUẤT KHO FIFO & TẠO PHIẾU XUẤT THÀNH CÔNG!'}
                     </h4>
-                    <div className="flex items-center space-x-2 mt-1">
-                      <span className="font-mono text-xs font-black bg-blue-200 text-blue-950 px-2 py-0.5 rounded-md">
+                    <div className="flex flex-wrap items-center gap-2 mt-1">
+                      <span className="font-mono text-xs font-black bg-white/80 text-blue-950 px-2 py-0.5 rounded-md border border-blue-200">
                         Mã phiếu: {successReport.voucherCode}
                       </span>
-                      <span className="text-xs text-slate-600">
+                      <span className="text-xs font-semibold text-slate-700">
                         {successReport.voucherTitle}
                       </span>
                     </div>
@@ -539,25 +652,39 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
-                <div className="bg-white p-3 rounded-xl border border-blue-200">
-                  <span className="text-slate-500 block">Số loại linh kiện đã xuất:</span>
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs pt-1">
+                <div className="bg-white p-3 rounded-xl border border-slate-200">
+                  <span className="text-slate-500 block">Tổng mã linh kiện:</span>
                   <strong className="text-base font-black text-blue-700">
-                    {successReport.totalExportedParts} linh kiện
+                    {successReport.totalExportedParts} mã
                   </strong>
                 </div>
-                <div className="bg-white p-3 rounded-xl border border-blue-200">
-                  <span className="text-slate-500 block">Tổng số lượng đã trừ tồn kho:</span>
+                <div className="bg-white p-3 rounded-xl border border-slate-200">
+                  <span className="text-slate-500 block">Tổng SL đề nghị:</span>
+                  <strong className="text-base font-black text-slate-800">
+                    {successReport.totalQtyRequired.toLocaleString('vi-VN')}
+                  </strong>
+                </div>
+                <div className="bg-white p-3 rounded-xl border border-slate-200">
+                  <span className="text-slate-500 block">SL đã xuất đợt này:</span>
                   <strong className="text-base font-black text-emerald-700">
-                    {successReport.totalQuantity.toLocaleString('vi-VN')}
+                    +{successReport.totalQuantity.toLocaleString('vi-VN')}
+                  </strong>
+                </div>
+                <div className="bg-white p-3 rounded-xl border border-slate-200">
+                  <span className="text-slate-500 block">Chờ xuất bù (còn thiếu):</span>
+                  <strong className={`text-base font-black ${successReport.totalQtyRemaining > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                    {successReport.totalQtyRemaining > 0
+                      ? `-${successReport.totalQtyRemaining.toLocaleString('vi-VN')}`
+                      : '0 (Đủ)'}
                   </strong>
                 </div>
               </div>
 
-              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900 text-xs font-medium flex items-center space-x-2">
+              <div className="p-3 bg-white/80 border border-emerald-200 rounded-xl text-slate-800 text-xs font-medium flex items-center space-x-2">
                 <Info className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>
-                  Các linh kiện trên đã tự động chuyển sang <strong>Danh Sách Chờ Bóc Tách</strong> theo nhóm Mã Phiếu <strong>[{successReport.voucherCode}]</strong>. Phiếu đã được lưu vào lịch sử phiếu xuất kho.
+                  Phiếu <strong>[{successReport.voucherCode}]</strong> đã được lưu vào <strong>Lịch Sử Phiếu Xuất Kho & Theo Dõi Xuất Bù</strong>{successReport.totalQtyRemaining > 0 ? ' (có thể bấm "Xuất Bù Đợt 2" khi hàng về thêm)' : ''}. Các linh kiện đã xuất thực tế đã tự động chuyển sang <strong>Danh Sách Chờ Bóc Tách</strong>.
                 </span>
               </div>
             </div>
@@ -587,15 +714,15 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
               </div>
               <div>
                 <h4 className="text-base font-black text-slate-800">
-                  Kéo thả file Excel xuất kho vào đây hoặc click để chọn file
+                  {isLoading ? 'Đang đọc & phân bổ vị trí FIFO...' : 'Kéo thả file Excel xuất kho vào đây hoặc click để chọn file'}
                 </h4>
                 <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-                  Cấu trúc chuẩn: Cột 1 (STT), Cột 2 (Mã VT), Cột 3 (Tên VT), Cột 4 (ĐVT), Cột 5 (SL Đề Nghị - hiểu là số lượng cần xuất kho). Bỏ qua các cột sau.
+                  Cấu trúc chuẩn: Cột 1 (STT), Cột 2 (Mã VT), Cột 3 (Tên VT), Cột 4 (ĐVT), Cột 5 (SL Đề Nghị - hiểu là số lượng cần xuất kho).
                 </p>
               </div>
               <div className="inline-flex items-center space-x-1.5 px-3 py-1.5 bg-white border border-blue-300 text-blue-800 rounded-xl text-xs font-bold shadow-2xs">
                 <Zap className="w-3.5 h-3.5 text-amber-500" />
-                <span>Hệ thống tự động tra cứu Kệ & Lô hàng cũ nhất theo nguyên tắc FIFO</span>
+                <span>Tự động tra cứu nhiều vị trí kệ FIFO và lưu vết thiếu tồn chờ xuất bù</span>
               </div>
             </div>
           ) : (
@@ -613,7 +740,7 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
                         File đang xử lý: <span className="text-blue-700">{parsedData.fileName}</span>
                       </h4>
                       <p className="text-[11px] text-slate-500">
-                        Tổng yêu cầu: <strong>{parsedData.totalRows}</strong> dòng • Đủ hàng xuất: <strong className="text-emerald-700">{parsedData.enoughStockCount}</strong> • Thiếu tồn kho: <strong className="text-rose-600">{parsedData.outOfStockCount}</strong>
+                        Tổng mã sau gộp: <strong>{items.length}</strong> dòng • Đủ hàng xuất: <strong className="text-emerald-700">{items.filter((i) => i.remainingQty === 0 && i.isValid).length}</strong> • Thiếu tồn (xuất bù): <strong className="text-rose-600">{items.filter((i) => i.remainingQty > 0 && i.isValid).length}</strong>
                       </p>
                     </div>
                   </div>
@@ -624,6 +751,7 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
                       setParsedData(null);
                       setFile(null);
                       setItems([]);
+                      setSuccessReport(null);
                     }}
                     className="text-xs text-slate-500 hover:text-slate-800 underline flex items-center space-x-1 cursor-pointer"
                   >
@@ -643,11 +771,11 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
                       type="text"
                       value={customVoucherCode}
                       onChange={(e) => setCustomVoucherCode(e.target.value.toUpperCase())}
-                      placeholder="Ví dụ: PXK-20261013-001 hoặc PXK-MAY-01..."
+                      placeholder="Ví dụ: PXK-EXCEL-20261203-001..."
                       className="w-full px-3 py-2 bg-white border border-blue-300 rounded-xl text-xs font-mono font-black text-blue-900 focus:ring-2 focus:ring-blue-500 outline-hidden uppercase shadow-2xs"
                     />
                     <p className="text-[10px] text-blue-700 mt-1">
-                      💡 Mã phiếu này sẽ hiển thị trên <strong>Danh Sách Chờ Bóc Tách</strong> để gom gọn linh kiện theo từng đợt xuất.
+                      💡 Mã phiếu này sẽ hiển thị trên <strong>Danh Sách Chờ Bóc Tách</strong> & <strong>Lịch Sử Xuất Bù</strong>.
                     </p>
                   </div>
 
@@ -746,9 +874,9 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
                         : 'bg-white text-emerald-700 hover:bg-emerald-50 border border-emerald-200'
                     }`}
                   >
-                    Đủ tồn xuất ({items.filter((i) => i.hasEnoughStock).length})
+                    Đủ tồn xuất ({items.filter((i) => i.remainingQty === 0 && i.isValid).length})
                   </button>
-                  {items.some((i) => !i.hasEnoughStock) && (
+                  {items.some((i) => i.remainingQty > 0 && i.isValid) && (
                     <button
                       type="button"
                       onClick={() => setFilterType('shortage')}
@@ -758,12 +886,12 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
                           : 'bg-white text-rose-600 hover:bg-rose-50 border border-rose-200'
                       }`}
                     >
-                      Thiếu tồn ({items.filter((i) => !i.hasEnoughStock).length})
+                      Thiếu tồn / Xuất bù ({items.filter((i) => i.remainingQty > 0 && i.isValid).length})
                     </button>
                   )}
                 </div>
 
-                <div className="flex items-center space-x-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <div className="relative">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
                     <input
@@ -771,20 +899,27 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
                       placeholder="Tìm mã / tên..."
-                      className="pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 w-44 sm:w-56"
+                      className="pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 w-44 sm:w-52"
                     />
                   </div>
 
                   <button
                     type="button"
-                    onClick={() => handleToggleSelectAll(true)}
-                    className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer"
+                    onClick={() => handleToggleSelectAll(true, false)}
+                    className="px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold rounded-xl cursor-pointer"
                   >
-                    Chọn đủ tồn
+                    Chọn tất cả
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleToggleSelectAll(false)}
+                    onClick={() => handleToggleSelectAll(true, true)}
+                    className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer"
+                  >
+                    Chỉ đủ tồn
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSelectAll(false, false)}
                     className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer"
                   >
                     Bỏ chọn
@@ -805,7 +940,7 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
                               items.filter((i) => i.isValid).length > 0 &&
                               items.filter((i) => i.isValid).every((i) => i.selected)
                             }
-                            onChange={(e) => handleToggleSelectAll(e.target.checked)}
+                            onChange={(e) => handleToggleSelectAll(e.target.checked, false)}
                             className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 cursor-pointer"
                           />
                         </th>
@@ -813,27 +948,41 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
                         <th className="p-3 font-extrabold">Mã Linh Kiện</th>
                         <th className="p-3 font-extrabold">Tên Linh Kiện</th>
                         <th className="p-3 font-extrabold text-center">ĐVT</th>
-                        <th className="p-3 font-extrabold text-right">SL Đề Nghị (Xuất Kho)</th>
+                        <th className="p-3 font-extrabold text-right">SL Đề Nghị</th>
                         <th className="p-3 font-extrabold text-right">Tồn Hiện Tại</th>
-                        <th className="p-3 font-extrabold">Gợi Ý Kệ & Lô FIFO (#1 Ưu Tiên)</th>
+                        <th className="p-3 font-extrabold text-right bg-blue-50/80 text-blue-900">SL Xuất Đợt Này</th>
+                        <th className="p-3 font-extrabold text-right bg-amber-50/80 text-amber-900">Chờ Xuất Bù</th>
+                        <th className="p-3 font-extrabold">Vị Trí Lấy FIFO (Gộp 1 Dòng)</th>
                         <th className="p-3 font-extrabold text-center">Trạng Thái</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {filteredItems.length === 0 ? (
                         <tr>
-                          <td colSpan={9} className="p-8 text-center text-slate-400 italic">
+                          <td colSpan={11} className="p-8 text-center text-slate-400 italic">
                             Không tìm thấy dòng dữ liệu nào phù hợp với bộ lọc.
                           </td>
                         </tr>
                       ) : (
                         filteredItems.map((item) => {
+                          const isPartial = item.isValid && item.exportQtyThisRound > 0 && item.remainingQty > 0;
+                          const isZeroExport = item.isValid && item.exportQtyThisRound === 0 && item.remainingQty > 0;
+                          const multiLocLabel = formatMultiLocationSummary(
+                            item.fifoAllocations,
+                            item.matchedPart,
+                            item.exportQtyThisRound
+                          );
+
                           return (
                             <tr
                               key={item.id}
                               className={`transition-colors ${
-                                !item.hasEnoughStock
+                                !item.isValid
+                                  ? 'bg-slate-100/70 opacity-60'
+                                  : isZeroExport
                                   ? 'bg-rose-50/50 hover:bg-rose-50'
+                                  : isPartial
+                                  ? 'bg-amber-50/40 hover:bg-amber-50/70'
                                   : item.selected
                                   ? 'bg-blue-50/20 hover:bg-blue-50/40'
                                   : 'hover:bg-slate-50 opacity-60'
@@ -856,7 +1005,7 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
                                   {item.partCode}
                                 </span>
                               </td>
-                              <td className="p-3 font-semibold text-slate-700 max-w-[220px] truncate" title={item.partName}>
+                              <td className="p-3 font-semibold text-slate-700 max-w-[200px] truncate" title={item.partName}>
                                 {item.partName}
                               </td>
                               <td className="p-3 text-center text-slate-600 font-bold">
@@ -866,49 +1015,70 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
                                 <input
                                   type="number"
                                   step="any"
-                                  min="0.01"
+                                  min="0"
                                   value={item.quantity}
                                   onChange={(e) =>
                                     handleUpdateItemQty(item.id, parseFloat(e.target.value) || 0)
                                   }
-                                  className={`w-24 px-2 py-1 bg-white border rounded-lg text-right font-black text-xs ${
-                                    item.hasEnoughStock
+                                  className={`w-22 px-2 py-1 bg-white border rounded-lg text-right font-black text-xs ${
+                                    item.remainingQty === 0 && item.isValid
                                       ? 'border-slate-300 focus:border-blue-500 text-blue-700'
-                                      : 'border-rose-400 text-rose-700 bg-rose-50'
+                                      : 'border-rose-300 text-rose-700 bg-rose-50/40'
                                   }`}
                                 />
                               </td>
                               <td className="p-3 text-right font-bold text-slate-700">
                                 {item.matchedPart ? (
-                                  <span className={item.currentStock >= item.quantity ? 'text-emerald-700' : 'text-rose-600 font-black'}>
+                                  <span className={item.currentStock >= item.quantity ? 'text-emerald-700' : item.currentStock > 0 ? 'text-amber-700 font-black' : 'text-rose-600 font-black'}>
                                     {item.currentStock.toLocaleString('vi-VN')} {item.unit}
                                   </span>
                                 ) : (
                                   <span className="text-slate-400 italic">Chưa có mã (0)</span>
                                 )}
                               </td>
-                              <td className="p-3">
-                                {item.fifoAllocations && item.fifoAllocations.length > 0 ? (
-                                  <div className="space-y-1 max-w-[280px]">
-                                    {item.fifoAllocations.map((alloc, aIdx) => (
-                                      <div
-                                        key={aIdx}
-                                        className="flex items-center space-x-1.5 text-[11px] bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-md text-amber-950"
-                                      >
-                                        <MapPin className="w-3 h-3 text-amber-600 shrink-0" />
-                                        <span className="font-bold">{alloc.locationName}</span>
-                                        <span className="text-amber-800 font-black">
-                                          ({alloc.allocatedQty.toLocaleString('vi-VN')} {item.unit})
-                                        </span>
-                                        <span className="text-slate-400 text-[10px]">
-                                          • {alloc.contNumber}
-                                        </span>
-                                      </div>
-                                    ))}
+                              <td className="p-3 text-right bg-blue-50/30">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  max={Math.min(item.currentStock, item.quantity)}
+                                  disabled={!item.matchedPart || item.currentStock <= 0 || item.quantity <= 0}
+                                  value={item.exportQtyThisRound}
+                                  onChange={(e) =>
+                                    handleUpdateExportQtyThisRound(item.id, parseFloat(e.target.value) || 0)
+                                  }
+                                  className={`w-22 px-2 py-1 border rounded-lg text-right font-black text-xs ${
+                                    item.exportQtyThisRound > 0
+                                      ? 'bg-emerald-50 border-emerald-400 text-emerald-800'
+                                      : 'bg-slate-100 border-slate-300 text-slate-500'
+                                  }`}
+                                />
+                              </td>
+                              <td className="p-3 text-right bg-amber-50/30">
+                                {!item.isValid ? (
+                                  <span className="text-slate-400 text-[11px]">—</span>
+                                ) : item.remainingQty > 0 ? (
+                                  <span className="font-mono font-black text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-300">
+                                    -{item.remainingQty.toLocaleString('vi-VN')} {item.unit}
+                                  </span>
+                                ) : (
+                                  <span className="font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                                    0 (Đủ)
+                                  </span>
+                                )}
+                              </td>
+                              <td className="p-3 max-w-[260px]">
+                                {item.exportQtyThisRound > 0 ? (
+                                  <div
+                                    className="inline-flex items-center space-x-1.5 text-[11px] bg-amber-50 border border-amber-200/80 px-2 py-1 rounded-md text-amber-950 font-bold whitespace-normal"
+                                    title={multiLocLabel}
+                                  >
+                                    <MapPin className="w-3 h-3 text-amber-600 shrink-0" />
+                                    <span>{multiLocLabel}</span>
                                   </div>
                                 ) : (
-                                  <span className="text-slate-400 italic text-[11px]">
-                                    {item.matchedPart?.location || 'Chưa định vị'}
+                                  <span className="text-rose-600 italic text-[11px] font-semibold">
+                                    {item.matchedPart ? 'Hết tồn - Chờ xuất bù' : 'Chưa định vị'}
                                   </span>
                                 )}
                               </td>
@@ -918,15 +1088,24 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
                                     <AlertCircle className="w-3 h-3" />
                                     <span>MÃ CHƯA CÓ</span>
                                   </span>
-                                ) : item.hasEnoughStock ? (
+                                ) : item.quantity <= 0 ? (
+                                  <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-md text-[10px] font-black bg-slate-100 text-slate-600 border border-slate-200">
+                                    <span>SL = 0</span>
+                                  </span>
+                                ) : item.remainingQty === 0 ? (
                                   <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-md text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
                                     <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                                     <span>ĐỦ XUẤT (FIFO)</span>
                                   </span>
+                                ) : item.exportQtyThisRound > 0 ? (
+                                  <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300">
+                                    <AlertTriangle className="w-3 h-3 text-amber-600" />
+                                    <span>XUẤT 1 PHẦN</span>
+                                  </span>
                                 ) : (
-                                  <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-md text-[10px] font-black bg-rose-100 text-rose-700 border border-rose-200" title={`Thiếu ${item.shortageQty.toLocaleString('vi-VN')} ${item.unit}`}>
+                                  <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-md text-[10px] font-black bg-rose-100 text-rose-700 border border-rose-200" title={`Thiếu ${item.remainingQty.toLocaleString('vi-VN')} ${item.unit}`}>
                                     <AlertTriangle className="w-3 h-3 text-rose-600" />
-                                    <span>THIẾU TỒN</span>
+                                    <span>HẾT TỒN / NỢ BÙ</span>
                                   </span>
                                 )}
                               </td>
@@ -944,13 +1123,18 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
 
         {/* Modal Footer */}
         <div className="p-4 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center space-x-4 text-xs">
+          <div className="flex flex-wrap items-center gap-4 text-xs">
             <span className="text-slate-500">
-              Đã chọn xuất: <strong className="text-blue-700 font-extrabold text-sm">{selectedCount}</strong> linh kiện
+              Đã chọn: <strong className="text-blue-700 font-extrabold text-sm">{selectedCount}</strong> linh kiện
             </span>
             <span className="text-slate-500">
-              Tổng SL xuất: <strong className="text-emerald-700 font-extrabold text-sm">{totalSelectedQty.toLocaleString('vi-VN')}</strong>
+              SL xuất đợt này: <strong className="text-emerald-700 font-extrabold text-sm">+{totalSelectedExportQty.toLocaleString('vi-VN')}</strong>
             </span>
+            {totalSelectedRemainingQty > 0 && (
+              <span className="text-slate-500">
+                Chờ xuất bù: <strong className="text-rose-600 font-extrabold text-sm">-{totalSelectedRemainingQty.toLocaleString('vi-VN')}</strong>
+              </span>
+            )}
           </div>
 
           <div className="flex items-center space-x-3">
@@ -969,14 +1153,21 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
                 onClick={handleConfirmStockOut}
                 className={`px-6 py-2.5 font-black text-xs rounded-xl shadow-md transition-all flex items-center space-x-2 cursor-pointer ${
                   selectedCount > 0 && !isSubmitting
-                    ? 'bg-gradient-to-r from-blue-600 to-indigo-700 hover:from-blue-700 hover:to-indigo-800 text-white active:scale-95'
+                    ? totalSelectedRemainingQty > 0
+                      ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 active:scale-95'
+                      : 'bg-gradient-to-r from-blue-600 to-indigo-700 hover:from-blue-700 hover:to-indigo-800 text-white active:scale-95'
                     : 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
                 }`}
               >
                 {isSubmitting ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Đang trừ tồn kho FIFO...</span>
+                    <span>Đang xử lý & lưu phiếu...</span>
+                  </>
+                ) : totalSelectedRemainingQty > 0 ? (
+                  <>
+                    <Zap className="w-4 h-4 text-amber-950" />
+                    <span>XUẤT ĐỢT 1 & LƯU PHIẾU XUẤT BÙ ({selectedCount} LK)</span>
                   </>
                 ) : (
                   <>

@@ -391,9 +391,14 @@ export const KittingView: React.FC<KittingViewProps> = ({
       const matchedBom = activeBomByCode.get(vCode.toLowerCase());
       const rawTitle = (item.voucherTitle || '').trim();
       const isGenericTitle = !rawTitle || rawTitle.toLowerCase() === `phiếu xuất ${vCode.toLowerCase()}`;
+      const defaultBomTitle = matchedBom
+        ? matchedBom.voucherType === 'EXCEL'
+          ? matchedBom.modelName
+          : `Model BOM: ${matchedBom.modelName}`
+        : '';
       const normalizedTitle =
         matchedBom && isGenericTitle
-          ? `Model BOM: ${matchedBom.modelName}`
+          ? defaultBomTitle
           : rawTitle;
 
       const vTitle = normalizedTitle.toLowerCase();
@@ -463,7 +468,10 @@ export const KittingView: React.FC<KittingViewProps> = ({
       if (!vCode || excludedVoucherCodes.has(vCode.toLowerCase())) return;
       if (v.status === 'ROLLED_BACK' || (v as any).isDeletedFromKitting) return;
 
-      const vTitle = `Model BOM: ${v.modelName}`;
+      const vTitle =
+        v.voucherType === 'EXCEL'
+          ? v.modelName || `Phiếu Excel ${vCode}`
+          : `Model BOM: ${v.modelName}`;
       (v.items || []).forEach((item) => {
         const exportedQty = item.exportedQty ?? item.currentBatchQty ?? item.totalQtyOut ?? 0;
         if (exportedQty <= 0) return;

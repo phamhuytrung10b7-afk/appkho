@@ -43,7 +43,9 @@ export interface StockOutExcelItem {
   partCode: string;
   partName: string;
   unit: string;
-  quantity: number; // SL thực xuất (xuất kho)
+  quantity: number; // SL đề nghị (tổng cần xuất)
+  exportQtyThisRound: number; // SL thực xuất đợt này (<= currentStock)
+  remainingQty: number; // SL còn thiếu chờ xuất bù (= quantity - exportQtyThisRound)
   matchedPart?: Part;
   currentStock: number;
   hasEnoughStock: boolean;
@@ -269,23 +271,29 @@ export async function parseStockInExcel(
 
 /**
  * Calculate FIFO allocation for a specific part and requested quantity.
- * Retrieves FIFO lots chronologically, allocating from the oldest lots first.
+ * Allocates up to `Math.min(currentStock, requestedQty)` across FIFO lots & shelf locations
+ * so both full and partial (backorder) exports resolve all shelf locations accurately.
  */
 export function calculatePartFifoAllocation(
   part: Part,
   requestedQty: number
 ): { allocations: FifoLotAllocation[]; totalAllocated: number; hasEnough: boolean } {
+  const safeStock = Math.max(0, Number(part.currentStock) || 0);
+  const safeReq = Math.max(0, Number(requestedQty) || 0);
+  const exportableTarget = Math.min(safeStock, safeReq);
+
   const fifoLots = storageService.getPartFifoLots(part.id);
   const activeLots = fifoLots.filter((lot) => lot.remainingQty > 0);
+  const activeLocs = storageService.getPartLocations(part);
 
   const allocations: FifoLotAllocation[] = [];
-  let remainingNeed = requestedQty;
+  let remainingNeed = exportableTarget;
 
-  // 1. Allocate from active FIFO lots
+  // 1. Allocate from active FIFO lots chronologically
   for (const lot of activeLots) {
     if (remainingNeed <= 0) break;
-    const allocQty = Math.min(lot.remainingQty, remainingNeed);
-    const activeLocs = storageService.getPartLocations(part);
+    const allocQty = Math.round(Math.min(lot.remainingQty, remainingNeed) * 1000) / 1000;
+    if (allocQty <= 0) continue;
     allocations.push({
       lotId: lot.id,
       contNumber: lot.contNumber,
@@ -294,22 +302,21 @@ export function calculatePartFifoAllocation(
       availableQty: lot.remainingQty,
       allocatedQty: allocQty,
     });
-    remainingNeed -= allocQty;
+    remainingNeed = Math.max(0, Math.round((remainingNeed - allocQty) * 1000) / 1000);
   }
 
-  // 2. If part has currentStock but fifoLots did not cover all (e.g. unallocated stock or legacy locations)
-  if (remainingNeed > 0 && part.currentStock >= requestedQty) {
-    const locs = storageService.getPartLocations(part);
-    for (const loc of locs) {
+  // 2. If part still has exportable stock across shelf locations not covered by FIFO lots
+  if (remainingNeed > 0) {
+    for (const loc of activeLocs) {
       if (remainingNeed <= 0) break;
       if (loc.quantity > 0) {
-        // Check if this location already used in fifoLots
         const alreadyAlloc = allocations
           .filter((a) => a.locationName.toLowerCase() === loc.locationName.toLowerCase())
           .reduce((sum, a) => sum + a.allocatedQty, 0);
-        const freeInLoc = Math.max(0, loc.quantity - alreadyAlloc);
+        const freeInLoc = Math.max(0, Math.round((loc.quantity - alreadyAlloc) * 1000) / 1000);
         if (freeInLoc > 0) {
-          const allocQty = Math.min(freeInLoc, remainingNeed);
+          const allocQty = Math.round(Math.min(freeInLoc, remainingNeed) * 1000) / 1000;
+          if (allocQty <= 0) continue;
           allocations.push({
             lotId: `loc-${loc.locationName}`,
             contNumber: 'Tồn Kho Vị Trí',
@@ -318,45 +325,39 @@ export function calculatePartFifoAllocation(
             availableQty: loc.quantity,
             allocatedQty: allocQty,
           });
-          remainingNeed -= allocQty;
+          remainingNeed = Math.max(0, Math.round((remainingNeed - allocQty) * 1000) / 1000);
         }
       }
     }
   }
 
-  // 3. Fallback if still remaining but part.currentStock >= requestedQty
-  if (remainingNeed > 0 && part.currentStock >= requestedQty) {
-    const activeLocs = storageService.getPartLocations(part);
+  // 3. Fallback if still remaining within available currentStock
+  if (remainingNeed > 0 && exportableTarget > 0) {
     allocations.push({
       lotId: `fallback-${part.id}`,
       contNumber: 'Kho Chính',
       locationName: activeLocs[0]?.locationName || 'Kho chính',
       importDate: part.createdAt || new Date().toISOString(),
-      availableQty: part.currentStock,
+      availableQty: safeStock,
       allocatedQty: remainingNeed,
     });
     remainingNeed = 0;
   }
 
   const totalAllocated = allocations.reduce((sum, a) => sum + a.allocatedQty, 0);
-  const hasEnough = part.currentStock >= requestedQty;
+  const hasEnough = safeReq > 0 && safeStock >= safeReq;
 
   return {
     allocations,
-    totalAllocated: Math.round(totalAllocated * 100) / 100,
+    totalAllocated: Math.round(totalAllocated * 1000) / 1000,
     hasEnough,
   };
 }
 
 /**
  * Parse an Excel file for Stock Out (Xuất kho - FIFO)
- * Cấu trúc chuẩn theo mẫu:
- * Col 1: STT
- * Col 2: Mã VT (Mã linh kiện)
- * Col 3: Tên VT (Tên linh kiện)
- * Col 4: ĐVT (Đơn vị tính)
- * Col 5: SL đề nghị (Số lượng cần xuất kho)
- * Cols 6, 7, 8: Bỏ qua (SL thực xuất, Ghi chú, Vị trí)
+ * - Tự động gộp các dòng trùng Mã VT trong cùng file thành 1 dòng duy nhất
+ * - Cho phép xuất cả linh kiện thiếu tồn (xuất theo tồn thực tế, phần thiếu tự động lưu vết Chờ xuất bù giống BOM)
  */
 export async function parseStockOutExcel(
   file: File,
@@ -412,11 +413,9 @@ export async function parseStockOutExcel(
         } else if (cellText.includes('đvt') || cellText.includes('đơn vị') || cellText === 'dvt') {
           colIndexMap.unit = idx;
         } else if (cellText.includes('sl đề nghị') || cellText.includes('đề nghị') || cellText.includes('yêu cầu')) {
-          // Ưu tiên cao nhất: Cột SL đề nghị là số lượng cần xuất kho!
           colIndexMap.quantity = idx;
         } else if (cellText.includes('sl xuất') || cellText.includes('thực xuất')) {
-          // Fallback nếu không có cột SL đề nghị riêng
-          if (colIndexMap.quantity === 4 && !rowStr.some(c => c.includes('sl đề nghị') || c.includes('đề nghị'))) {
+          if (colIndexMap.quantity === 4 && !rowStr.some((c) => c.includes('sl đề nghị') || c.includes('đề nghị'))) {
             colIndexMap.quantity = idx;
           } else {
             colIndexMap.altQuantity = idx;
@@ -427,7 +426,17 @@ export async function parseStockOutExcel(
     }
   }
 
-  const items: StockOutExcelItem[] = [];
+  // First pass: merge duplicate part codes in Excel into 1 single entry
+  interface RawMergedRow {
+    rowIndex: number;
+    stt: string;
+    partCode: string;
+    partName: string;
+    unit: string;
+    quantity: number;
+  }
+  const mergedRows: RawMergedRow[] = [];
+  const rowByCodeMap = new Map<string, RawMergedRow>();
 
   for (let r = headerRowIndex + 1; r < rawRows.length; r++) {
     const row = rawRows[r];
@@ -435,15 +444,14 @@ export async function parseStockOutExcel(
 
     const rawCode = row[colIndexMap.partCode] !== undefined ? String(row[colIndexMap.partCode]).trim() : '';
     const rawName = row[colIndexMap.partName] !== undefined ? String(row[colIndexMap.partName]).trim() : '';
-    const rawUnit = row[colIndexMap.unit] !== undefined ? String(row[colIndexMap.unit]).trim() : 'Cái';
-    
-    // Check primary quantity column (Col 5 / index 4), or alt column (Col 6 / index 5)
+    const rawUnit = row[colIndexMap.unit] !== undefined ? String(row[colIndexMap.unit]).trim() : '';
+
     let rawQty = row[colIndexMap.quantity];
     if ((rawQty === undefined || rawQty === '' || rawQty === 0) && row[colIndexMap.altQuantity] !== undefined && row[colIndexMap.altQuantity] !== '') {
       rawQty = row[colIndexMap.altQuantity];
     }
 
-    const rawStt = row[colIndexMap.stt] !== undefined ? String(row[colIndexMap.stt]).trim() : String(items.length + 1);
+    const rawStt = row[colIndexMap.stt] !== undefined ? String(row[colIndexMap.stt]).trim() : String(mergedRows.length + 1);
 
     if (!rawCode && !rawName) continue;
     if (rawCode.toLowerCase().includes('tổng') || rawName.toLowerCase().includes('tổng cộng') || rawCode.toLowerCase().includes('ký tên')) {
@@ -451,20 +459,43 @@ export async function parseStockOutExcel(
     }
 
     const qty = parseVietnameseNumber(rawQty);
+    const codeKey = rawCode.toLowerCase();
 
-    // Find in system parts
+    if (codeKey && rowByCodeMap.has(codeKey)) {
+      const existing = rowByCodeMap.get(codeKey)!;
+      existing.quantity = Math.round((existing.quantity + qty) * 1000) / 1000;
+      if (!existing.partName && rawName) existing.partName = rawName;
+      if (!existing.unit && rawUnit) existing.unit = rawUnit;
+    } else {
+      const entry: RawMergedRow = {
+        rowIndex: r,
+        stt: rawStt || String(mergedRows.length + 1),
+        partCode: rawCode,
+        partName: rawName,
+        unit: rawUnit,
+        quantity: qty,
+      };
+      mergedRows.push(entry);
+      if (codeKey) rowByCodeMap.set(codeKey, entry);
+    }
+  }
+
+  const items: StockOutExcelItem[] = mergedRows.map((entry, idx) => {
     const matchedPart = systemParts.find(
-      (p) => p.code.toLowerCase().trim() === rawCode.toLowerCase()
+      (p) => p.code.toLowerCase().trim() === entry.partCode.toLowerCase()
     );
 
-    const currentStock = matchedPart ? matchedPart.currentStock : 0;
+    const currentStock = matchedPart ? Math.max(0, matchedPart.currentStock) : 0;
+    const qty = entry.quantity;
     const hasEnoughStock = Boolean(matchedPart && currentStock >= qty && qty > 0);
-    const shortageQty = matchedPart ? Math.max(0, qty - currentStock) : qty;
+    const exportQtyThisRound = matchedPart && qty > 0 ? Math.min(currentStock, qty) : 0;
+    const remainingQty = Math.max(0, Math.round((qty - exportQtyThisRound) * 1000) / 1000);
+    const resolvedUnit = matchedPart?.unit || entry.unit || 'Cái';
 
     let isValid = true;
     let errorMessage = '';
 
-    if (!rawCode) {
+    if (!entry.partCode) {
       isValid = false;
       errorMessage = 'Thiếu mã linh kiện';
     } else if (!matchedPart) {
@@ -474,41 +505,42 @@ export async function parseStockOutExcel(
       isValid = false;
       errorMessage = 'Số lượng xuất phải lớn hơn 0';
     } else if (!hasEnoughStock) {
-      isValid = false;
-      errorMessage = `Tồn kho không đủ (Hiện còn: ${currentStock.toLocaleString('vi-VN')} ${matchedPart.unit}, Cần xuất: ${qty.toLocaleString('vi-VN')})`;
+      // Vẫn hợp lệ để đưa lên phiếu & theo dõi xuất bù giống xuất BOM
+      errorMessage = `Thiếu ${remainingQty.toLocaleString('vi-VN')} ${resolvedUnit} (Chờ xuất bù)`;
     }
 
-    // Calculate FIFO allocations if matched
-    const fifoResult = matchedPart && qty > 0
-      ? calculatePartFifoAllocation(matchedPart, qty)
+    const fifoResult = matchedPart && exportQtyThisRound > 0
+      ? calculatePartFifoAllocation(matchedPart, exportQtyThisRound)
       : { allocations: [], totalAllocated: 0, hasEnough: false };
 
-    items.push({
-      id: `out-${r}-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      stt: rawStt || items.length + 1,
-      partCode: rawCode,
-      partName: rawName || (matchedPart ? matchedPart.name : rawCode),
-      unit: rawUnit || (matchedPart ? matchedPart.unit : 'Cái'),
+    return {
+      id: `out-${entry.rowIndex}-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      stt: entry.stt || idx + 1,
+      partCode: entry.partCode,
+      partName: entry.partName || (matchedPart ? matchedPart.name : entry.partCode),
+      unit: resolvedUnit,
       quantity: qty,
+      exportQtyThisRound,
+      remainingQty,
       matchedPart,
       currentStock,
       hasEnoughStock,
-      shortageQty,
+      shortageQty: remainingQty,
       fifoAllocations: fifoResult.allocations,
       isValid,
       errorMessage,
       selected: isValid,
-    });
-  }
+    };
+  });
 
   const validRows = items.filter((i) => i.isValid).length;
   const invalidRows = items.length - validRows;
   const enoughStockCount = items.filter((i) => i.hasEnoughStock && i.matchedPart).length;
-  const outOfStockCount = items.filter((i) => !i.hasEnoughStock && i.matchedPart).length;
+  const outOfStockCount = items.filter((i) => i.isValid && !i.hasEnoughStock && i.matchedPart).length;
   const totalRequestedQty = items.reduce((sum, i) => sum + i.quantity, 0);
   const totalAllocatedQty = items
     .filter((i) => i.isValid && i.selected)
-    .reduce((sum, i) => sum + i.quantity, 0);
+    .reduce((sum, i) => sum + i.exportQtyThisRound, 0);
 
   return {
     fileName: file.name,
@@ -518,8 +550,8 @@ export async function parseStockOutExcel(
     invalidRows,
     enoughStockCount,
     outOfStockCount,
-    totalRequestedQty: Math.round(totalRequestedQty * 100) / 100,
-    totalAllocatedQty: Math.round(totalAllocatedQty * 100) / 100,
+    totalRequestedQty: Math.round(totalRequestedQty * 1000) / 1000,
+    totalAllocatedQty: Math.round(totalAllocatedQty * 1000) / 1000,
   };
 }
 
