@@ -612,10 +612,10 @@ export const KittingView: React.FC<KittingViewProps> = ({
 
       for (const pItem of sortedByFifo) {
         if (andonRemaining <= 0) break;
-        // CRITICAL: Tuyệt đối KHÔNG trừ tồn Andon vào các phiếu xuất BOM chính thức (PXK-BOM-...)
-        // Tiến độ bóc tách của phiếu BOM CHỈ ghi nhận khi thủ kho chủ động quét thẻ thùng Kitting Smart
+        // CRITICAL: Tuyệt đối KHÔNG trừ tồn Andon vào bất kỳ phiếu xuất kho có mã phiếu riêng nào (BOM, Excel, hay mã tự đặt)
+        // Tiến độ bóc tách của phiếu CHỈ ghi nhận khi người thực hiện chủ động quét/chọn đúng phiếu này!
         const vCode = (pItem.voucherCode || '').trim().toUpperCase();
-        if (vCode.startsWith('PXK-')) continue;
+        if (vCode && vCode !== 'PHIẾU_XUẤT_LẺ') continue;
 
         const unkitted = Math.max(0, pItem.rawQuantity - (pItem.kittedQuantity || 0));
         if (unkitted <= 0) continue;
@@ -1284,7 +1284,7 @@ export const KittingView: React.FC<KittingViewProps> = ({
       }
 
       // 1. Sync kitted quantity directly to BomExportVouchers and Supabase Cloud
-      if (targetVoucher && targetVoucher.toUpperCase().startsWith('PXK-')) {
+      if (targetVoucher && targetVoucher !== 'PHIẾU_XUẤT_LẺ' && targetVoucher !== 'GIAO_ANDON' && targetVoucher !== 'KHO_OUTBUFFER') {
         const bomVouchers = storageService.getBomExportVouchers();
         const vIdx = bomVouchers.findIndex(
           (v) => v.voucherCode.trim().toLowerCase() === targetVoucher.trim().toLowerCase()

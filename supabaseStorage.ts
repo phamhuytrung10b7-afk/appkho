@@ -133,11 +133,13 @@ export function mapTransactionToSupabaseRow(tx: Transaction) {
 
 export function mapSupabaseRowToTransaction(row: any): Transaction {
   const notesStr = String(row.notes || '');
-  const extractedVoucherMatch = notesStr.match(/\[(PXK-[^\]]+)\]/i);
+  const extractedPxkMatch = notesStr.match(/\[(PXK-[^\]]+)\]/i);
+  const extractedExcelCustomMatch = notesStr.match(/^\[([^\]]+)\]\s*Xuất\s+(?:kho\s+)?FIFO/i);
   const extractedVoucherCode =
     row.voucher_code ||
     row.voucherCode ||
-    (extractedVoucherMatch ? extractedVoucherMatch[1].trim().toUpperCase() : undefined);
+    (extractedPxkMatch ? extractedPxkMatch[1].trim().toUpperCase() : undefined) ||
+    (extractedExcelCustomMatch ? extractedExcelCustomMatch[1].trim().toUpperCase() : undefined);
 
   return {
     id: String(row.id || ''),

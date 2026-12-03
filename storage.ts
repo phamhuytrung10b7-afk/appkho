@@ -6591,7 +6591,13 @@ export const storageService = {
       const vUpper = (t.voucherCode || '').trim().toUpperCase();
       const notesUpper = (t.notes || '').toUpperCase();
       const reasonUpper = (t.reasonOrPurpose || '').toUpperCase();
-      if (vUpper.startsWith('PXK-EXCEL-') || notesUpper.includes('PXK-EXCEL-') || reasonUpper.includes('EXCEL')) {
+      if (
+        vUpper.startsWith('PXK-EXCEL-') ||
+        notesUpper.includes('PXK-EXCEL-') ||
+        reasonUpper.includes('EXCEL') ||
+        notesUpper.includes('XUẤT FIFO TỪ') ||
+        notesUpper.includes('XUẤT KHO FIFO TỪ FILE EXCEL')
+      ) {
         return false;
       }
 
@@ -7141,6 +7147,9 @@ export const storageService = {
       if (vc.startsWith('PXK-EXCEL-')) return vc;
       const bracketMatch = (tx.notes || '').match(/\[(PXK-EXCEL-[^\]]+)\]/i);
       if (bracketMatch && bracketMatch[1]) return bracketMatch[1].trim().toUpperCase();
+      const customExcelMatch = (tx.notes || '').match(/^\[([^\]]+)\]\s*Xuất\s+(?:kho\s+)?FIFO/i);
+      if (customExcelMatch && customExcelMatch[1]) return customExcelMatch[1].trim().toUpperCase();
+      if (vc && (tx.reasonOrPurpose || '').toUpperCase().includes('EXCEL')) return vc;
       const plainMatch = (tx.notes || '').match(/(PXK-EXCEL-\d{8}-\d{3})/i);
       if (plainMatch && plainMatch[1]) return plainMatch[1].trim().toUpperCase();
       return undefined;
