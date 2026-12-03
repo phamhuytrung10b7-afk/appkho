@@ -159,7 +159,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
     setIsReconciling(true);
     setMessage({
       type: 'info' as any,
-      text: '🔄 Đang tiến hành đối soát các giao dịch xuất BOM trong tuần và kiểm tra bù phiếu lên Supabase Cloud...',
+      text: '🔄 Đang tiến hành đối soát các giao dịch xuất BOM & File Excel trong tuần và kiểm tra bù phiếu lên Supabase Cloud...',
     });
     try {
       const result = await storageService.reconcileBomVouchersAndQueueFromTransactions({ daysLimit: 7 });
@@ -178,7 +178,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
       } else {
         setMessage({
           type: 'success',
-          text: `✅ Đã đối soát xong ${result.scannedCount} giao dịch BOM trong tuần! Toàn bộ phiếu xuất kho đều đầy đủ, không có phiếu nào bị thiếu.`,
+          text: `✅ Đã đối soát xong ${result.scannedCount} giao dịch BOM & Excel trong tuần! Toàn bộ phiếu xuất kho đều đầy đủ, không có phiếu nào bị thiếu.`,
         });
       }
     } catch (err: any) {
@@ -1252,10 +1252,10 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
                       ? 'bg-indigo-100 text-indigo-400 border-indigo-200 cursor-not-allowed'
                       : 'bg-white hover:bg-indigo-50 text-indigo-700 border-indigo-200 hover:border-indigo-300'
                   }`}
-                  title="Quét đối soát các giao dịch xuất BOM trong tuần để bù phiếu còn thiếu lên Supabase"
+                  title="Quét đối soát các giao dịch xuất BOM & File Excel trong tuần để bù phiếu còn thiếu lên Supabase"
                 >
                   <RefreshCw className={`w-4 h-4 text-indigo-600 ${isReconciling ? 'animate-spin' : ''}`} />
-                  <span>{isReconciling ? 'Đang đối soát & bù phiếu...' : 'Đối soát & Bù phiếu BOM'}</span>
+                  <span>{isReconciling ? 'Đang đối soát & bù phiếu...' : 'Đối soát & Bù phiếu'}</span>
                 </button>
               </div>
 
@@ -1800,7 +1800,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
                         ? 'bg-indigo-300 text-white cursor-not-allowed'
                         : 'bg-indigo-600 hover:bg-indigo-700 text-white'
                     }`}
-                    title="Quét đối soát các giao dịch xuất theo BOM trong tuần, tự động tái lập và bù các mã phiếu xuất còn thiếu lên Supabase"
+                    title="Quét đối soát các giao dịch xuất theo BOM & File Excel trong tuần, tự động tái lập và bù các mã phiếu xuất còn thiếu lên Supabase"
                   >
                     {isReconciling ? (
                       <>
@@ -1810,7 +1810,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
                     ) : (
                       <>
                         <CheckCircle2 className="w-4 h-4 text-indigo-200" />
-                        <span>Đối soát & Bù phiếu BOM</span>
+                        <span>Đối soát & Bù phiếu</span>
                       </>
                     )}
                   </button>

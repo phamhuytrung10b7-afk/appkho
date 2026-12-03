@@ -343,14 +343,20 @@ export const KittingView: React.FC<KittingViewProps> = ({
     const deletedBomCodes = storageService.getDeletedBomVoucherCodes();
     deletedBomCodes.forEach((c) => excludedVoucherCodes.add(c.trim().toLowerCase()));
 
+    const activeVoucherCodes = new Set<string>();
+    bomVouchers.forEach((v) => {
+      const vCode = (v.voucherCode || '').trim().toLowerCase();
+      if (vCode && v.status !== 'ROLLED_BACK' && !(v as any).isDeletedFromKitting) {
+        activeVoucherCodes.add(vCode);
+        excludedVoucherCodes.delete(vCode);
+      }
+    });
+
     bomVouchers.forEach((v) => {
       const vCode = (v.voucherCode || '').trim().toLowerCase();
       if (!vCode) return;
-      if (v.status === 'ROLLED_BACK' || (v as any).isDeletedFromKitting) {
+      if ((v.status === 'ROLLED_BACK' || (v as any).isDeletedFromKitting) && !activeVoucherCodes.has(vCode)) {
         excludedVoucherCodes.add(vCode);
-      } else {
-        // Phiếu đang HOẠT ĐỘNG (chưa rollback) TUYỆT ĐỐI không bị loại trừ khỏi danh sách chờ bóc tách
-        excludedVoucherCodes.delete(vCode);
       }
     });
     allTxs.forEach((t) => {

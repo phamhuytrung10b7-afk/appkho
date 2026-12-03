@@ -132,6 +132,13 @@ export function mapTransactionToSupabaseRow(tx: Transaction) {
 }
 
 export function mapSupabaseRowToTransaction(row: any): Transaction {
+  const notesStr = String(row.notes || '');
+  const extractedVoucherMatch = notesStr.match(/\[(PXK-[^\]]+)\]/i);
+  const extractedVoucherCode =
+    row.voucher_code ||
+    row.voucherCode ||
+    (extractedVoucherMatch ? extractedVoucherMatch[1].trim().toUpperCase() : undefined);
+
   return {
     id: String(row.id || ''),
     partId: String(row.part_id || row.partId || ''),
@@ -144,8 +151,9 @@ export function mapSupabaseRowToTransaction(row: any): Transaction {
     person: String(row.person || ''),
     locationId: String(row.location_id || row.locationId || ''),
     productionOrder: String(row.production_order || row.productionOrder || ''),
+    voucherCode: extractedVoucherCode,
     reasonOrPurpose: String(row.reason_or_purpose || row.reasonOrPurpose || ''),
-    notes: String(row.notes || ''),
+    notes: notesStr,
     stockBefore: typeof row.stock_before === 'number' ? row.stock_before : Number(row.stock_before) || 0,
     stockAfter: typeof row.stock_after === 'number' ? row.stock_after : Number(row.stock_after) || 0,
   };

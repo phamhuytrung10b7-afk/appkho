@@ -44,10 +44,12 @@ const getNowLocalDateTime = () => {
 };
 
 const generateDefaultVoucherCode = () => {
-  const todayStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
   const vouchers = storageService.getBomExportVouchers();
   const queue = storageService.getKittingQueue();
   const deletedCodes = storageService.getDeletedBomVoucherCodes();
+  const txs = storageService.getTransactions();
   const used = new Set<string>();
   vouchers.forEach((v) => {
     if (v.voucherCode?.trim()) used.add(v.voucherCode.trim().toUpperCase());
@@ -57,6 +59,11 @@ const generateDefaultVoucherCode = () => {
   });
   deletedCodes.forEach((c) => {
     if (c?.trim()) used.add(c.trim().toUpperCase());
+  });
+  txs.forEach((t) => {
+    if (t.voucherCode?.trim()) used.add(t.voucherCode.trim().toUpperCase());
+    const m = (t.notes || '').match(/\[(PXK-EXCEL-[^\]]+)\]/i);
+    if (m && m[1]) used.add(m[1].trim().toUpperCase());
   });
   let seq = 1;
   while (used.has(`PXK-EXCEL-${todayStr}-${String(seq).padStart(3, '0')}`)) {
@@ -124,6 +131,7 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
 
   // Customizable Voucher Code & Title
   const [customVoucherCode, setCustomVoucherCode] = useState(generateDefaultVoucherCode);
+  const [isCodeManuallyEdited, setIsCodeManuallyEdited] = useState(false);
   const [customVoucherTitle, setCustomVoucherTitle] = useState('');
 
   // Editable items
@@ -147,9 +155,22 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
+      let cancelled = false;
+      setIsCodeManuallyEdited(false);
       setCustomVoucherCode(generateDefaultVoucherCode());
       setDateTime(getNowLocalDateTime());
       setSuccessReport(null);
+      storageService.syncBomVoucherCodesFromCloud().then(() => {
+        if (!cancelled) {
+          setCustomVoucherCode((prev) => {
+            const fresh = generateDefaultVoucherCode();
+            return prev === fresh ? prev : fresh;
+          });
+        }
+      }).catch(() => {});
+      return () => {
+        cancelled = true;
+      };
     }
   }, [isOpen]);
 
@@ -394,11 +415,15 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
     isSubmittingRef.current = true;
     setIsSubmitting(true);
     const nowIso = new Date(dateTime).toISOString();
-    const finalVoucherCode = (customVoucherCode.trim() || generateDefaultVoucherCode()).toUpperCase();
     const finalVoucherTitle = customVoucherTitle.trim() || (file ? `Xuất theo file: ${file.name}` : 'Phiếu Xuất Kho Excel');
 
     try {
       await storageService.syncBomVoucherCodesFromCloud();
+      const finalVoucherCode =
+        isCodeManuallyEdited && customVoucherCode.trim()
+          ? customVoucherCode.trim().toUpperCase()
+          : generateDefaultVoucherCode();
+      setCustomVoucherCode(finalVoucherCode);
 
       const batchItems: Array<{
         partId: string;
@@ -500,6 +525,7 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
         voucherTitle: finalVoucherTitle,
         person: person.trim(),
         dateTime: nowIso,
+        isAutoVoucherCode: !isCodeManuallyEdited,
         requestedItems,
       });
 
@@ -770,7 +796,10 @@ export const ExcelStockOutFifoModal: React.FC<ExcelStockOutFifoModalProps> = ({
                     <input
                       type="text"
                       value={customVoucherCode}
-                      onChange={(e) => setCustomVoucherCode(e.target.value.toUpperCase())}
+                      onChange={(e) => {
+                        setIsCodeManuallyEdited(true);
+                        setCustomVoucherCode(e.target.value.toUpperCase());
+                      }}
                       placeholder="Ví dụ: PXK-EXCEL-20261203-001..."
                       className="w-full px-3 py-2 bg-white border border-blue-300 rounded-xl text-xs font-mono font-black text-blue-900 focus:ring-2 focus:ring-blue-500 outline-hidden uppercase shadow-2xs"
                     />
