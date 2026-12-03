@@ -181,24 +181,13 @@ export default function App() {
     users: { title: 'Quản lý tài khoản', subtitle: 'Phân quyền người dùng & quản trị viên' },
   };
 
-  // Initial load on App Mount (Instant render from local cache when available + background Cloud sync)
+  // Initial load on App Mount (Wait for fast Cloud sync to complete before entering app + Auto cleanup 35-day localStorage)
   useEffect(() => {
     let isMounted = true;
 
     async function initCloudData() {
-      const cachedParts = storageService.getParts();
-      const hasLocalCache = Array.isArray(cachedParts) && cachedParts.length > 0;
-
       try {
-        if (hasLocalCache) {
-          // Hiển thị giao diện ngay lập tức từ bộ nhớ đệm cục bộ khi F5, đồng bộ Cloud chạy ngầm
-          applyLocalState(false);
-          setIsLoadingCloud(false);
-          setIsSyncingCloud(true);
-        } else {
-          setIsLoadingCloud(true);
-        }
-
+        setIsLoadingCloud(true);
         // TỰ ĐỘNG DỌN DẸP LOCALSTORAGE (CHÍNH SÁCH 35 NGÀY)
         const cleanupMetrics = storageService.cleanupOldLocalStorageRecords(35);
         if (cleanupMetrics.bytesFreed > 0) {
@@ -208,7 +197,7 @@ export default function App() {
           );
         }
 
-        // Dùng smart timestamp check (forceFetch = false) thay vì tải mù toàn bộ 20 JSONB keys khi F5
+        // Dùng smart timestamp check (forceFetch = false) + tải song song để đồng bộ nhanh trước khi vào app
         await syncCloudAndState(false, true);
         if (isMounted) {
           setLastSyncTime(new Date());
@@ -218,7 +207,6 @@ export default function App() {
       } finally {
         if (isMounted) {
           setIsLoadingCloud(false);
-          setIsSyncingCloud(false);
         }
       }
     }
@@ -228,7 +216,7 @@ export default function App() {
     return () => {
       isMounted = false;
     };
-  }, [applyLocalState, syncCloudAndState]);
+  }, [syncCloudAndState]);
 
   // Lắng nghe sự kiện cập nhật Sơ đồ Kệ Outbuffer từ các module nghiệp vụ nội bộ
   useEffect(() => {
