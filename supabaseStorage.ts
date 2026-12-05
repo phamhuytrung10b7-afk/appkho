@@ -804,10 +804,63 @@ export const supabaseRelationalStore = {
         nextPage += parallelBatchSize;
       }
 
+      if (allParts.length > 0 && allParts[0]?.updatedAt) {
+        try {
+          localStorage.setItem('_thekho_parts_rel_max_ts', allParts[0].updatedAt);
+        } catch (_) {}
+      }
+
       return allParts;
     } catch (err) {
       logSupabaseError('selectAllParts catch', err);
       return null;
+    }
+  },
+
+  /**
+   * Smart 50-byte check before downloading all `parts` rows on F5:
+   * Queries only the single newest `updated_at` in `parts`. If identical to the last synced value
+   * and local parts cache is already populated, skips downloading thousands of rows!
+   */
+  async selectPartsIfChanged(options: {
+    hasLocalParts: boolean;
+    forceFresh?: boolean;
+  }): Promise<{ changed: boolean; parts: Part[] | null }> {
+    try {
+      const { client, isConfigured } = getActiveSupabaseClient();
+      if (!isConfigured || !client) return { changed: false, parts: null };
+
+      if (!options.forceFresh && options.hasLocalParts) {
+        let savedMaxTs: string | null = null;
+        try {
+          savedMaxTs = localStorage.getItem('_thekho_parts_rel_max_ts');
+        } catch (_) {}
+
+        if (savedMaxTs) {
+          const { data: latestRow, error: latestErr } = await client
+            .from('parts')
+            .select('updated_at')
+            .order('updated_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+          if (!latestErr && latestRow?.updated_at) {
+            const sTime = new Date(String(latestRow.updated_at)).getTime();
+            const lTime = new Date(savedMaxTs).getTime();
+            if (!isNaN(sTime) && !isNaN(lTime) ? sTime === lTime : String(latestRow.updated_at) === savedMaxTs) {
+              egressStats.cacheHits++;
+              return { changed: false, parts: null };
+            }
+          }
+        }
+      }
+
+      const parts = await this.selectAllParts();
+      return { changed: true, parts };
+    } catch (err) {
+      logSupabaseError('selectPartsIfChanged catch', err);
+      const parts = await this.selectAllParts();
+      return { changed: true, parts };
     }
   },
 

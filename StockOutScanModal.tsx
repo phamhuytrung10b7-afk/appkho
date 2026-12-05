@@ -73,7 +73,7 @@ export const StockOutScanModal: React.FC<StockOutScanModalProps> = ({
   const [person, setPerson] = useState<string>(currentUserName);
   const [productionOrder, setProductionOrder] = useState<string>(defaultLSX || settings.productionOrders?.[0] || 'LSX-XUẤT-QUÉT');
   const [purpose, setPurpose] = useState<string>(defaultPurpose || settings.stockOutPurposes?.[0] || 'Sản xuất theo đơn hàng');
-  const [notes, setNotes] = useState<string>('Xuất kho bằng quét mã tự động');
+  const [notes, setNotes] = useState<string>('');
   const [locationError, setLocationError] = useState<string | null>(null);
   const [errorPopup, setErrorPopup] = useState<{
     isOpen: boolean;
@@ -107,6 +107,7 @@ export const StockOutScanModal: React.FC<StockOutScanModalProps> = ({
 
       setQty(initialQty && initialQty > 0 ? Math.min(initialQty, part.currentStock) : '');
       setScannedLocation('');
+      setNotes('');
       setLocationError(null);
       
       // Auto focus directly on Quantity Input Field first
@@ -284,7 +285,7 @@ export const StockOutScanModal: React.FC<StockOutScanModalProps> = ({
       person,
       productionOrder,
       purpose,
-      notes,
+      notes: notes.trim() || 'Xuất kho bằng quét mã tự động',
     });
   };
 
@@ -645,6 +646,26 @@ export const StockOutScanModal: React.FC<StockOutScanModalProps> = ({
                 ))}
               </select>
             </div>
+          </div>
+
+          {/* Manual Notes Field */}
+          <div className="text-xs">
+            <label className="block font-bold text-slate-700 mb-1">
+              Ghi chú xuất kho (nhập thủ công)
+            </label>
+            <input
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !scannedLocation.trim()) {
+                  e.preventDefault();
+                  locationInputRef.current?.focus();
+                }
+              }}
+              placeholder="Nhập ghi chú xuất kho (sẽ hiển thị trong Thẻ kho điện tử)..."
+              className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl font-medium text-slate-800 outline-hidden focus:border-blue-500 focus:ring-2 focus:ring-blue-100 placeholder:text-slate-400"
+            />
           </div>
 
           {/* Footer Actions */}

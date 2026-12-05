@@ -5,6 +5,7 @@ import { getPartGroupConfig } from './partGroupColors';
 import { supabaseKeyStore, supabaseRelationalStore, STORAGE_KEYS, batchExecuteNgTransaction, mergePartsKvWithCloud, mapSupabaseRowToTransaction, getLocalCacheData, setLocalCacheData } from './supabaseStorage';
 import { getActiveSupabaseClient } from './supabase';
 import { compressStorageValue, decompressStorageValue, optimizeAllExistingLocalStorage } from './storageCompression';
+import { loadCachedTxLedger, saveCachedTxLedger } from './transactionIdbCache';
 import * as XLSX from 'xlsx';
 
 const PARTS_KEY = 'thekho_parts_v1';
@@ -86,6 +87,8 @@ function safeSetRaw(key: string, value: string): boolean {
 // Eliminates localStorage bloating (keeping localStorage < 500KB) while ensuring instant UI access.
 let inMemoryTransactions: Transaction[] = [];
 let lastSyncedTransactionTimestamp: string | null = null;
+let lastCloudSyncedTransactionTimestamp: string | null = null;
+let lastFullTxReconcileAt: number = 0;
 let hasLoadedFullReconcileLedger: boolean = false;
 let inMemoryMasterContainerTags: MasterKittingTag[] | null = null;
 
@@ -8591,8 +8594,30 @@ export const storageService = {
     }
 
     try {
-      // Snapshot local Andon calls before batchSyncAllKeys so monotonic status merge stays deterministic
+      // Snapshot local Andon calls & parts before syncing
       const localCallsBeforeSync = this.getMaterialCallRequests();
+      const localPartsBeforeSync = this.getParts();
+
+      // Hydrate transaction ledger from IndexedDB on F5 so startup scales in O(delta) instead of downloading all history since day 1!
+      if (!hasLoadedFullReconcileLedger || inMemoryTransactions.length === 0) {
+        const idbLedger = await loadCachedTxLedger();
+        const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+        if (
+          idbLedger &&
+          Array.isArray(idbLedger.transactions) &&
+          idbLedger.transactions.length > 0 &&
+          idbLedger.lastCloudSyncIso &&
+          idbLedger.fullReconcileAt &&
+          Date.now() - idbLedger.fullReconcileAt < SEVEN_DAYS_MS
+        ) {
+          inMemoryTransactions = idbLedger.transactions;
+          hasLoadedFullReconcileLedger = true;
+          lastCloudSyncedTransactionTimestamp = idbLedger.lastCloudSyncIso;
+          lastSyncedTransactionTimestamp = idbLedger.lastCloudSyncIso;
+          lastFullTxReconcileAt = idbLedger.fullReconcileAt;
+          invalidateBinCardHistoryCache();
+        }
+      }
 
       // 1. Batch timestamp check for lightweight Key-Value keys in 1 request
       // Đã loại bỏ hoàn toàn TRANSACTIONS và MASTER_CONTAINER_TAGS khỏi batch download để giảm ~2MB
@@ -8619,16 +8644,17 @@ export const storageService = {
         STORAGE_KEYS.DELETED_PART_CODES,
       ];
 
-      // Determine whether full ledger must be fetched (first boot / RAM empty) vs fast incremental delta sync
-      const needFullReconcileLedger = !hasLoadedFullReconcileLedger || inMemoryTransactions.length === 0;
+      // Determine whether full ledger must be fetched (cold browser / expired 7-day self-heal) vs fast incremental delta sync
+      const txCursorIso = lastCloudSyncedTransactionTimestamp || lastSyncedTransactionTimestamp;
+      const needFullReconcileLedger = !hasLoadedFullReconcileLedger || inMemoryTransactions.length === 0 || !txCursorIso;
       let incrementalSinceIso: string | undefined = undefined;
-      if (!needFullReconcileLedger && lastSyncedTransactionTimestamp) {
-        const lastMs = new Date(lastSyncedTransactionTimestamp).getTime();
+      if (!needFullReconcileLedger && txCursorIso) {
+        const lastMs = new Date(txCursorIso).getTime();
         if (!isNaN(lastMs)) {
-          // 15-minute overlap safety buffer prevents missing rows across slightly skewed workstation clocks
-          incrementalSinceIso = new Date(lastMs - 15 * 60 * 1000).toISOString();
+          // 30-minute overlap safety buffer prevents missing rows across slightly skewed workstation clocks
+          incrementalSinceIso = new Date(lastMs - 30 * 60 * 1000).toISOString();
         } else {
-          incrementalSinceIso = lastSyncedTransactionTimestamp;
+          incrementalSinceIso = txCursorIso;
         }
       }
 
@@ -8637,9 +8663,12 @@ export const storageService = {
       } catch (_) {}
 
       // Run independent Supabase queries CONCURRENTLY instead of sequential waterfall
-      const [kvSyncResult, relAllParts, fetchedTxs] = await Promise.all([
+      const [kvSyncResult, partsRelCheckResult, fetchedTxs] = await Promise.all([
         supabaseKeyStore.batchSyncAllKeys(allKvKeys, forceFetch),
-        supabaseRelationalStore.selectAllParts(),
+        supabaseRelationalStore.selectPartsIfChanged({
+          hasLocalParts: localPartsBeforeSync.length > 0,
+          forceFresh: forceFetch,
+        }),
         needFullReconcileLedger
           ? supabaseRelationalStore.selectReconcileTransactions({ forceFresh: false })
           : supabaseRelationalStore.selectIncrementalTransactions({
@@ -8648,8 +8677,9 @@ export const storageService = {
             }),
       ]);
 
+      const relAllParts = partsRelCheckResult.parts;
+
       // 1.1 Merge Andon Material Calls in memory with deletedIds & monotonic status guard (COMPLETED > DELIVERING > CALLING)
-      // Eliminates the redundant sequential fetchMaterialCallsFromCloud() double round-trip!
       const deletedCallIds = new Set(this.getDeletedCallIds());
       const syncedRemoteCalls = this.getMaterialCallRequests();
       if (localCallsBeforeSync.length > 0 || syncedRemoteCalls.length > 0) {
@@ -8695,8 +8725,7 @@ export const storageService = {
         setLocalCacheData(STORAGE_KEYS.MATERIAL_CALLS, mergedCalls, callsCacheTs);
       }
 
-      // 2. Data is already written to localStorage by batchSyncAllKeys for all changed keys!
-      // Ensure full warehouse locations list (>1000 shelves) is loaded from settings relational fallback if needed
+      // 2. Ensure full warehouse locations list (>1000 shelves) is loaded from settings relational fallback if needed
       const currentSettings = this.getSettings();
       if (!currentSettings.locations || currentSettings.locations.length <= 4) {
         const relSettings = await supabaseRelationalStore.selectSettings();
@@ -8722,7 +8751,6 @@ export const storageService = {
           if (kp.id) kvById.set(kp.id, kp);
         }
 
-        // Nhóm các bản ghi Relational theo mã linh kiện (chọn bản ghi chuẩn nhất nếu trước đây có bản trùng mã)
         const relBestByCode = new Map<string, Part>();
         for (const rp of relAllParts) {
           if (!rp || !rp.code) continue;
@@ -8750,7 +8778,6 @@ export const storageService = {
         const mergedParts: Part[] = [];
         const seenCodes = new Set<string>();
 
-        // A. Giữ toàn bộ linh kiện hiện có trong KV (đã lọc mã bị xóa) & cập nhật qtyNg chuẩn từ Relational
         for (const kp of parts || []) {
           if (!kp) continue;
           const cKey = kp.code ? kp.code.trim().toLowerCase() : '';
@@ -8791,7 +8818,6 @@ export const storageService = {
           }
         }
 
-        // B. TỰ ĐỘNG KHÔI PHỤC các linh kiện có trong bảng Relational `parts` nhưng bị thiếu trong KV `thekho_parts_v1`!
         for (const [cKey, rp] of relBestByCode.entries()) {
           if (!seenCodes.has(cKey) && !deletedPartCodesSet.has(cKey)) {
             seenCodes.add(cKey);
@@ -8817,7 +8843,6 @@ export const storageService = {
           }));
           const existingPartsCache = getLocalCacheData<Part[]>(STORAGE_KEYS.PARTS);
           safeSetRaw(PARTS_KEY, JSON.stringify(compactHealed));
-          // Preserve existing server timestamp unless healing actually writes back to cloud
           setLocalCacheData(STORAGE_KEYS.PARTS, parts, existingPartsCache?.timestamp || undefined);
           if (healedPartsForKv.length > 0) {
             mergePartsKvWithCloud({
@@ -8828,9 +8853,17 @@ export const storageService = {
           }
         }
 
-        // C. Đồng bộ ngược các mã chỉ có trong KV sang bảng Relational `parts` để 2 bảng luôn khớp 100%
         if (missingPartsForRel.length > 0) {
           supabaseRelationalStore.upsertParts(missingPartsForRel, { preserveExistingQtyNg: true }).catch(() => {});
+        }
+      } else if (!partsRelCheckResult.changed && deletedPartCodesSet.size > 0 && parts.length > 0) {
+        // Still strip newly deleted part codes even when relational parts fetch was skipped
+        const filteredParts = parts.filter((p) => !p?.code || !deletedPartCodesSet.has(p.code.trim().toLowerCase()));
+        if (filteredParts.length !== parts.length) {
+          parts = filteredParts;
+          const existingPartsCache = getLocalCacheData<Part[]>(STORAGE_KEYS.PARTS);
+          safeSetRaw(PARTS_KEY, JSON.stringify(parts));
+          setLocalCacheData(STORAGE_KEYS.PARTS, parts, existingPartsCache?.timestamp || undefined);
         }
       } else if (!parts || parts.length === 0) {
         const relParts = await supabaseRelationalStore.selectParts({ limit: 2000 });
@@ -8840,7 +8873,7 @@ export const storageService = {
         }
       }
 
-      // 3. LIGHTWEIGHT RECONCILE LEDGER + INCREMENTAL SYNC CHO TRANSACTIONS:
+      // 3. LIGHTWEIGHT RECONCILE LEDGER + INCREMENTAL SYNC CHO TRANSACTIONS + INDEXEDDB PERSISTENCE:
       let newDeltaCount = 0;
       if (needFullReconcileLedger) {
         if (fetchedTxs && fetchedTxs.length > 0) {
@@ -8852,20 +8885,32 @@ export const storageService = {
             (a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime()
           );
           hasLoadedFullReconcileLedger = true;
+          lastFullTxReconcileAt = Date.now();
           const newestDate = inMemoryTransactions[0]?.date;
           if (newestDate) {
             lastSyncedTransactionTimestamp = newestDate;
+            lastCloudSyncedTransactionTimestamp = newestDate;
           }
           invalidateBinCardHistoryCache();
           newDeltaCount = inMemoryTransactions.length;
+          saveCachedTxLedger({
+            transactions: inMemoryTransactions,
+            lastCloudSyncIso: lastCloudSyncedTransactionTimestamp,
+            fullReconcileAt: lastFullTxReconcileAt,
+          }).catch(() => {});
         }
       } else {
         const deltaTxs = fetchedTxs || [];
+        let idbNeedsSave = false;
         if (deltaTxs.length > 0 || deletedPartCodesSet.size > 0) {
           const txMap = new Map<string, Transaction>();
+          let removedAnyDeleted = false;
           for (const existing of inMemoryTransactions) {
             if (existing && existing.id) {
-              if (existing.partCode && deletedPartCodesSet.has(existing.partCode.trim().toLowerCase())) continue;
+              if (existing.partCode && deletedPartCodesSet.has(existing.partCode.trim().toLowerCase())) {
+                removedAnyDeleted = true;
+                continue;
+              }
               txMap.set(existing.id, existing);
             }
           }
@@ -8875,15 +8920,26 @@ export const storageService = {
               txMap.set(incoming.id, incoming);
             }
           }
-          inMemoryTransactions = Array.from(txMap.values()).sort(
-            (a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime()
-          );
-          const newestDate = inMemoryTransactions[0]?.date;
-          if (newestDate) {
-            lastSyncedTransactionTimestamp = newestDate;
+          if (deltaTxs.length > 0 || removedAnyDeleted) {
+            inMemoryTransactions = Array.from(txMap.values()).sort(
+              (a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime()
+            );
+            const newestDate = inMemoryTransactions[0]?.date;
+            if (newestDate) {
+              lastSyncedTransactionTimestamp = newestDate;
+              lastCloudSyncedTransactionTimestamp = newestDate;
+            }
+            invalidateBinCardHistoryCache();
+            newDeltaCount = deltaTxs.length;
+            idbNeedsSave = true;
           }
-          invalidateBinCardHistoryCache();
-          newDeltaCount = deltaTxs.length;
+        }
+        if (idbNeedsSave) {
+          saveCachedTxLedger({
+            transactions: inMemoryTransactions,
+            lastCloudSyncIso: lastCloudSyncedTransactionTimestamp,
+            fullReconcileAt: lastFullTxReconcileAt || Date.now(),
+          }).catch(() => {});
         }
       }
       transactions = inMemoryTransactions;
@@ -9001,6 +9057,21 @@ export const storageService = {
    * Đảm bảo dung lượng localStorage luôn được giữ ở mức an toàn (dưới 5MB), tuyệt đối không để xảy ra lỗi QuotaExceededError.
    * Dữ liệu cũ vẫn nằm an toàn trên Supabase và chỉ được tải lên khi người dùng chủ động bấm tra cứu.
    */
+  cleanupOldLocalStorageRecordsIfDue(retentionDays: number = 35, minIntervalMs: number = 6 * 60 * 60 * 1000): CleanupResult | null {
+    try {
+      const lastTsRaw = localStorage.getItem('_thekho_last_cleanup_at');
+      const lastTs = lastTsRaw ? Number(lastTsRaw) : 0;
+      if (lastTs && Date.now() - lastTs < minIntervalMs) {
+        return null;
+      }
+    } catch (_) {}
+    const res = this.cleanupOldLocalStorageRecords(retentionDays);
+    try {
+      localStorage.setItem('_thekho_last_cleanup_at', String(Date.now()));
+    } catch (_) {}
+    return res;
+  },
+
   cleanupOldLocalStorageRecords(retentionDays: number = 35): CleanupResult {
     const executedAt = new Date().toISOString();
     const cutoffMs = Date.now() - retentionDays * 24 * 60 * 60 * 1000;

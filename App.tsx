@@ -181,27 +181,20 @@ export default function App() {
     users: { title: 'Quản lý tài khoản', subtitle: 'Phân quyền người dùng & quản trị viên' },
   };
 
-  // Initial load on App Mount (Wait for fast Cloud sync to complete before entering app + Auto cleanup 35-day localStorage)
+  // Initial load on App Mount (Wait for fast Cloud sync to complete before entering app + Throttled 35-day localStorage cleanup)
   useEffect(() => {
     let isMounted = true;
 
     async function initCloudData() {
       try {
         setIsLoadingCloud(true);
-        // TỰ ĐỘNG DỌN DẸP LOCALSTORAGE (CHÍNH SÁCH 35 NGÀY)
-        const cleanupMetrics = storageService.cleanupOldLocalStorageRecords(35);
-        if (cleanupMetrics.bytesFreed > 0) {
-          console.info(
-            `[Storage Auto-Cleanup 35 Ngày] Đã giải phóng ${(cleanupMetrics.bytesFreed / 1024).toFixed(1)} KB bộ nhớ.`,
-            cleanupMetrics
-          );
-        }
-
-        // Dùng smart timestamp check (forceFetch = false) + tải song song để đồng bộ nhanh trước khi vào app
+        // Bắt đầu đồng bộ Supabase ngay lập tức khi khởi động (smart timestamp + IndexedDB + incremental delta)
         await syncCloudAndState(false, true);
         if (isMounted) {
           setLastSyncTime(new Date());
         }
+        // Dọn dẹp localStorage (35 ngày) tối đa 6 giờ/lần để không làm chậm mỗi lần F5
+        storageService.cleanupOldLocalStorageRecordsIfDue(35);
       } catch {
         // Handled in syncCloudAndState
       } finally {
