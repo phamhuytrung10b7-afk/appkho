@@ -327,6 +327,7 @@ export interface KittingScanLog {
   partName: string;
   unit: string;
   quantity: number;
+  scrapQuantity?: number;
   timestamp: string; // ISO string
   bufferLocation: string;
   operatorName?: string;

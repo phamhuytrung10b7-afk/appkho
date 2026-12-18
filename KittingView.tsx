@@ -226,108 +226,53 @@ export const KittingView: React.FC<KittingViewProps> = ({
 
   const isAdmin = storageService.isAdminUser(currentUser);
 
-  // Filter & harmonize completed kitting records with Buffer Racks and Delivered Material Calls (Andon)
-  const queueCompleted = queue.filter((i) => i.status === 'IN_BUFFER' || i.status === 'DELIVERED');
+  // Lịch sử bóc tách: CHỈ ghi nhận các lượt chủ động quét bóc tách thực tế (KHÔNG gộp tồn khoang kệ Outbuffer hay giao Andon)
+  const queueCompleted = queue.filter(
+    (i) =>
+      (i.status === 'IN_BUFFER' || i.status === 'DELIVERED') &&
+      i.voucherCode !== 'KHO_OUTBUFFER' &&
+      i.voucherCode !== 'GIAO_ANDON' &&
+      !i.id?.startsWith('rack-stock-') &&
+      !i.id?.startsWith('delivery-')
+  );
   const kittingScanLogs = storageService.getKittingScanLogs();
   const materialCalls = storageService.getMaterialCallRequests();
 
-  // Completed delivery requests (Andon calls) dispatched from buffer shelves
-  const completedDeliveries: KittingQueueItem[] = materialCalls
-    .filter(
-      (req) =>
-        req.status === 'COMPLETED' &&
-        req.bufferLocation &&
-        req.bufferLocation !== 'DCLR' &&
-        !req.isDirectKitting
-    )
-    .map((req) => ({
-      id: `delivery-${req.requestId}`,
-      transactionId: req.requestId,
-      voucherCode: 'GIAO_ANDON',
-      voucherTitle: `Giao cấp hàng Andon (${req.assemblyLine || 'Dây chuyền'})`,
-      partCode: req.partCode,
-      partName: req.partName,
-      unit: req.unit || 'Cái',
-      rawQuantity: req.requestedQty,
-      kittedQuantity: req.requestedQty,
-      scrapQuantity: 0,
-      bufferLocation: req.bufferLocation,
-      status: 'DELIVERED' as const,
-      createdAt: req.requestedAt,
-      endTime: req.deliveredAt || req.requestedAt,
-      operatorName: req.deliveredBy || 'Thủ Kho Logistics',
-      durationMinutes: 5,
-    }));
+  const scanHistoryItems: KittingQueueItem[] = kittingScanLogs.map((log) => ({
+    id: log.id,
+    transactionId: log.id,
+    voucherCode: log.voucherCode || 'PHIẾU_XUẤT_LẺ',
+    partCode: log.partCode,
+    partName: log.partName || log.partCode,
+    unit: log.unit || 'Cái',
+    rawQuantity: log.quantity,
+    kittedQuantity: log.quantity,
+    scrapQuantity: log.scrapQuantity || 0,
+    bufferLocation: log.bufferLocation,
+    status: 'IN_BUFFER' as const,
+    createdAt: log.timestamp,
+    endTime: log.timestamp,
+    operatorName: log.operatorName || 'Thủ Kho',
+  }));
 
-  // Reconcile physical buffer shelf inventory:
-  // If a shelf currently holds stock that exceeds the queue's IN_BUFFER records,
-  // reconcile the difference as an active IN_BUFFER kitting record so history and shelf stock match 100%
-  const rackStockRecords: KittingQueueItem[] = [];
-  buffers.forEach((buf) => {
-    const bItems: BufferPartItem[] =
-      buf.items && buf.items.length > 0
-        ? buf.items
-        : buf.partCode && buf.currentStockQty > 0
-        ? [
-            {
-              partCode: buf.partCode,
-              partName: buf.partName || buf.partCode,
-              unit: buf.unit || 'Cái',
-              currentStockQty: buf.currentStockQty,
-              lastUpdated: buf.lastUpdated,
-            },
-          ]
-        : [];
+  let earliestScanLogMs = Infinity;
+  for (const log of kittingScanLogs) {
+    const t = new Date(log.timestamp).getTime();
+    if (!isNaN(t) && t < earliestScanLogMs) {
+      earliestScanLogMs = t;
+    }
+  }
 
-    bItems.forEach((bItem) => {
-      if (!bItem.currentStockQty || bItem.currentStockQty <= 0) return;
-      const matchingQueue = queueCompleted.filter(
-        (q) =>
-          q.status === 'IN_BUFFER' &&
-          q.bufferLocation.trim().toLowerCase() === buf.locationId.trim().toLowerCase() &&
-          q.partCode.trim().toLowerCase() === bItem.partCode.trim().toLowerCase()
-      );
-      const queueSum = matchingQueue.reduce(
-        (s, q) => s + (q.kittedQuantity || q.rawQuantity || 0),
-        0
-      );
-      if (bItem.currentStockQty > queueSum) {
-        rackStockRecords.push({
-          id: `rack-stock-${buf.locationId}-${bItem.partCode}`,
-          transactionId: `rack-${buf.locationId}`,
-          voucherCode: 'KHO_OUTBUFFER',
-          voucherTitle: `Tồn khoang kệ ${buf.locationId}`,
-          partCode: bItem.partCode,
-          partName: bItem.partName || bItem.partCode,
-          unit: bItem.unit || 'Cái',
-          rawQuantity: bItem.currentStockQty - queueSum,
-          kittedQuantity: bItem.currentStockQty - queueSum,
-          scrapQuantity: 0,
-          bufferLocation: buf.locationId,
-          status: 'IN_BUFFER' as const,
-          createdAt: bItem.lastUpdated || buf.lastUpdated || new Date().toISOString(),
-          endTime: bItem.lastUpdated || buf.lastUpdated || new Date().toISOString(),
-          operatorName: 'Tuấn (Thủ Kho)',
-          durationMinutes: 15,
-        });
-      }
-    });
+  const legacyQueueCompleted = queueCompleted.filter((q) => {
+    if (q.status !== 'IN_BUFFER') return false;
+    if (kittingScanLogs.length === 0) return true;
+    const t = new Date(q.endTime || q.createdAt).getTime();
+    return !isNaN(t) && t < earliestScanLogMs - 60000;
   });
 
-  // Deduplicate and combine into completedItems
   const completedItems: KittingQueueItem[] = [
-    ...queueCompleted,
-    ...rackStockRecords,
-    ...completedDeliveries.filter(
-      (d) =>
-        !queueCompleted.some(
-          (q) =>
-            q.status === 'DELIVERED' &&
-            q.partCode.trim().toLowerCase() === d.partCode.trim().toLowerCase() &&
-            q.bufferLocation.trim().toLowerCase() === d.bufferLocation.trim().toLowerCase() &&
-            q.kittedQuantity === d.kittedQuantity
-        )
-    ),
+    ...scanHistoryItems,
+    ...legacyQueueCompleted,
   ];
 
   // FIFO Dynamic Reconciliation: Automatically allocate completed history & scan logs onto pending queue items
@@ -528,28 +473,53 @@ export const KittingView: React.FC<KittingViewProps> = ({
 
     const pendingList = Array.from(consolidatedMap.values());
 
-    // 1. Group completed kittings by voucherCode and partCode
-    // Completed items that have an explicit voucher code belong to that specific voucher.
-    // Completed items that have no voucher or 'PHIẾU_XUẤT_LẺ' or 'GIAO_ANDON' or 'KHO_OUTBUFFER' belong to general / xuất lẻ.
+    // 1. Group completed kittings by voucherCode and partCode from both real scan logs and queueCompleted (avoiding double count)
+    const explicitFromScans = new Map<string, number>();
+    const generalFromScans = new Map<string, number>();
+    const explicitFromQueue = new Map<string, number>();
+    const generalFromQueue = new Map<string, number>();
+
+    const accumulateKittingByVoucher = (
+      sourceList: KittingQueueItem[],
+      explicitMap: Map<string, number>,
+      generalMap: Map<string, number>
+    ) => {
+      sourceList.forEach((item) => {
+        const vCode = (item.voucherCode || '').trim();
+        const pCode = item.partCode.trim().toLowerCase();
+        const qty = item.kittedQuantity || item.rawQuantity || 0;
+        if (qty <= 0) return;
+
+        const isExplicitBomVoucher =
+          vCode.toUpperCase().startsWith('PXK-') ||
+          (vCode && vCode !== 'PHIẾU_XUẤT_LẺ' && vCode !== 'GIAO_ANDON' && vCode !== 'KHO_OUTBUFFER');
+
+        if (isExplicitBomVoucher) {
+          const key = `${vCode.toLowerCase()}__${pCode}`;
+          explicitMap.set(key, (explicitMap.get(key) || 0) + qty);
+        } else {
+          generalMap.set(pCode, (generalMap.get(pCode) || 0) + qty);
+        }
+      });
+    };
+
+    accumulateKittingByVoucher(completedItems, explicitFromScans, generalFromScans);
+    accumulateKittingByVoucher(queueCompleted, explicitFromQueue, generalFromQueue);
+
     const explicitKittedByVoucherAndPart = new Map<string, number>();
+    new Set([...explicitFromScans.keys(), ...explicitFromQueue.keys()]).forEach((key) => {
+      explicitKittedByVoucherAndPart.set(
+        key,
+        Math.max(explicitFromScans.get(key) || 0, explicitFromQueue.get(key) || 0)
+      );
+    });
+
     const generalKittedByPart = new Map<string, number>();
-
-    completedItems.forEach((item) => {
-      const vCode = (item.voucherCode || '').trim();
-      const pCode = item.partCode.trim().toLowerCase();
-      const qty = item.kittedQuantity || item.rawQuantity || 0;
-      if (qty <= 0) return;
-
-      const isExplicitBomVoucher =
-        vCode.toUpperCase().startsWith('PXK-') ||
-        (vCode && vCode !== 'PHIẾU_XUẤT_LẺ' && vCode !== 'GIAO_ANDON' && vCode !== 'KHO_OUTBUFFER');
-
-      if (isExplicitBomVoucher) {
-        const key = `${vCode.toLowerCase()}__${pCode}`;
-        explicitKittedByVoucherAndPart.set(key, (explicitKittedByVoucherAndPart.get(key) || 0) + qty);
-      } else {
-        generalKittedByPart.set(pCode, (generalKittedByPart.get(pCode) || 0) + qty);
-      }
+    new Set([...generalFromScans.keys(), ...generalFromQueue.keys()]).forEach((pCode) => {
+      generalKittedByPart.set(
+        pCode,
+        Math.max(generalFromScans.get(pCode) || 0, generalFromQueue.get(pCode) || 0)
+      );
     });
 
     // 2. Assign explicit kittings directly to their respective vouchers
@@ -701,7 +671,8 @@ export const KittingView: React.FC<KittingViewProps> = ({
 
   // Filter completed items by date range and search keyword with 5-minute In-Memory RAM TTL Cache
   const filteredCompletedItems = React.useMemo(() => {
-    const cacheKey = `${historyStartDate || 'none'}_${historyEndDate || 'none'}_${historySearchQuery.trim().toLowerCase()}_${completedItems.length}`;
+    const qtySig = completedItems.reduce((s, i) => s + (i.kittedQuantity || 0), 0);
+    const cacheKey = `${historyStartDate || 'none'}_${historyEndDate || 'none'}_${historySearchQuery.trim().toLowerCase()}_${completedItems.length}_${qtySig}_${completedItems[0]?.id || ''}`;
     const cached = kittingHistoryMemoryCache.current.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < KITTING_HISTORY_CACHE_TTL_MS) {
       return cached.data;
@@ -1308,12 +1279,13 @@ export const KittingView: React.FC<KittingViewProps> = ({
         }
       }
 
-      // 2. Always log scan event for productivity reporting when items are pushed to OUTBUFFER shelf
+      // 2. Always log scan event for productivity reporting & scan history when items are pushed to OUTBUFFER shelf
       storageService.addKittingScanLog({
         partCode,
         partName: partName || partCode,
         unit: unit || 'Cái',
         quantity: actualQty,
+        scrapQuantity: scrapQty,
         timestamp: new Date().toISOString(),
         bufferLocation: finalBuffer,
         operatorName: operator,
@@ -1413,7 +1385,8 @@ export const KittingView: React.FC<KittingViewProps> = ({
       alert('Chỉ tài khoản Quản trị viên (ADMIN) mới có quyền xóa dữ liệu!');
       return;
     }
-    if (window.confirm('Bạn có chắc chắn muốn xóa bản ghi bóc tách này khỏi hàng chờ?')) {
+    if (window.confirm('Bạn có chắc chắn muốn xóa bản ghi lịch sử quét bóc tách này?')) {
+      storageService.deleteKittingScanLog(id);
       storageService.deleteKittingItem(id);
       onRefresh();
     }
@@ -2702,15 +2675,9 @@ export const KittingView: React.FC<KittingViewProps> = ({
                           <td className="p-3 font-bold text-blue-700">📍 {item.bufferLocation}</td>
                           <td className="p-3 text-slate-700 font-medium">{item.operatorName}</td>
                           <td className="p-3 text-center">
-                            {item.status === 'DELIVERED' ? (
-                              <span className="px-2 py-0.5 bg-slate-100 text-slate-600 text-[10px] font-bold rounded-md">
-                                Đã Giao Dây Chuyền
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-bold rounded-md">
-                                Đang Trên Kệ Buffer
-                              </span>
-                            )}
+                            <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-bold rounded-md">
+                              Đã Quét Bóc Tách
+                            </span>
                           </td>
                           {isAdmin && (
                             <td className="p-3 text-center">

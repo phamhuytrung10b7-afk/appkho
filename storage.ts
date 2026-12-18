@@ -4329,112 +4329,47 @@ export const storageService = {
   },
 
   /**
-   * Lấy toàn bộ danh sách các bản ghi bóc tách đã hoàn thành (bao gồm cả hàng đã lên kệ Outbuffer và giao Andon)
-   * Đồng bộ 100% giữa màn hình "Lịch Sử Bóc Tách" và "Báo Cáo Năng Suất Lao Động Theo Khung Giờ".
+   * Lấy danh sách lịch sử quét bóc tách thực tế (CHỈ ghi nhận lượt quét kitting, không gộp tồn khoang kệ Outbuffer hay đơn giao Andon)
    */
   getCompletedKittingRecords(): KittingQueueItem[] {
+    const scanLogs = this.getKittingScanLogs();
     const queue = this.getKittingQueue();
-    const buffers = this.getBufferLocations();
-    const materialCalls = this.getMaterialCallRequests();
 
-    const queueCompleted = queue.filter(
-      (q) => q.status === 'IN_BUFFER' || q.status === 'DELIVERED'
-    );
+    const scanRecords: KittingQueueItem[] = scanLogs.map((log) => ({
+      id: log.id,
+      transactionId: log.id,
+      voucherCode: log.voucherCode || 'PHIẾU_XUẤT_LẺ',
+      partCode: log.partCode,
+      partName: log.partName || log.partCode,
+      unit: log.unit || 'Cái',
+      rawQuantity: log.quantity,
+      kittedQuantity: log.quantity,
+      scrapQuantity: log.scrapQuantity || 0,
+      bufferLocation: log.bufferLocation,
+      status: 'IN_BUFFER' as const,
+      createdAt: log.timestamp,
+      endTime: log.timestamp,
+      operatorName: log.operatorName || 'Thủ Kho',
+    }));
 
-    const rackStockRecords: KittingQueueItem[] = [];
-    buffers.forEach((buf) => {
-      const bItems: BufferPartItem[] =
-        buf.items && buf.items.length > 0
-          ? buf.items
-          : buf.partCode && buf.currentStockQty > 0
-          ? [
-              {
-                partCode: buf.partCode,
-                partName: buf.partName || buf.partCode,
-                unit: buf.unit || 'Cái',
-                currentStockQty: buf.currentStockQty,
-                lastUpdated: buf.lastUpdated,
-              },
-            ]
-          : [];
+    let earliestScanMs = Infinity;
+    for (const log of scanLogs) {
+      const t = new Date(log.timestamp).getTime();
+      if (!isNaN(t) && t < earliestScanMs) earliestScanMs = t;
+    }
 
-      bItems.forEach((bItem) => {
-        if (!bItem.currentStockQty || bItem.currentStockQty <= 0) return;
-        const matchingQueue = queueCompleted.filter(
-          (q) =>
-            q.status === 'IN_BUFFER' &&
-            q.bufferLocation?.trim().toLowerCase() === buf.locationId?.trim().toLowerCase() &&
-            q.partCode?.trim().toLowerCase() === bItem.partCode?.trim().toLowerCase()
-        );
-        const queueSum = matchingQueue.reduce(
-          (s, q) => s + (q.kittedQuantity || q.rawQuantity || 0),
-          0
-        );
-        if (bItem.currentStockQty > queueSum) {
-          const qty = bItem.currentStockQty - queueSum;
-          rackStockRecords.push({
-            id: `rack-stock-${buf.locationId}-${bItem.partCode}`,
-            transactionId: `rack-${buf.locationId}`,
-            voucherCode: 'KHO_OUTBUFFER',
-            voucherTitle: `Tồn khoang kệ ${buf.locationId}`,
-            partCode: bItem.partCode,
-            partName: bItem.partName || bItem.partCode,
-            unit: bItem.unit || 'Cái',
-            rawQuantity: qty,
-            kittedQuantity: qty,
-            scrapQuantity: 0,
-            bufferLocation: buf.locationId,
-            status: 'IN_BUFFER' as const,
-            createdAt: bItem.lastUpdated || buf.lastUpdated || new Date().toISOString(),
-            endTime: bItem.lastUpdated || buf.lastUpdated || new Date().toISOString(),
-            operatorName: 'Tuấn (Thủ Kho)',
-            durationMinutes: 15,
-          });
-        }
-      });
+    const legacyQueueRecords = queue.filter((q) => {
+      if (q.status !== 'IN_BUFFER') return false;
+      if (q.voucherCode === 'KHO_OUTBUFFER' || q.voucherCode === 'GIAO_ANDON') return false;
+      if (q.id?.startsWith('rack-stock-') || q.id?.startsWith('delivery-')) return false;
+      if (scanLogs.length === 0) return true;
+      const t = new Date(q.endTime || q.createdAt).getTime();
+      return !isNaN(t) && t < earliestScanMs - 60000;
     });
 
-    const completedDeliveries: KittingQueueItem[] = materialCalls
-      .filter(
-        (req) =>
-          req.status === 'COMPLETED' &&
-          req.bufferLocation &&
-          req.bufferLocation !== 'DCLR' &&
-          !req.isDirectKitting
-      )
-      .map((req) => ({
-        id: `delivery-${req.requestId}`,
-        transactionId: req.requestId,
-        voucherCode: 'GIAO_ANDON',
-        voucherTitle: `Giao cấp hàng Andon (${req.assemblyLine || 'Dây chuyền'})`,
-        partCode: req.partCode,
-        partName: req.partName,
-        unit: req.unit || 'Cái',
-        rawQuantity: req.requestedQty,
-        kittedQuantity: req.requestedQty,
-        scrapQuantity: 0,
-        bufferLocation: req.bufferLocation,
-        status: 'DELIVERED' as const,
-        createdAt: req.requestedAt,
-        endTime: req.deliveredAt || req.requestedAt,
-        operatorName: req.deliveredBy || 'Thủ Kho Logistics',
-        durationMinutes: 5,
-      }));
-
-    return [
-      ...queueCompleted,
-      ...rackStockRecords,
-      ...completedDeliveries.filter(
-        (d) =>
-          !queueCompleted.some(
-            (q) =>
-              q.status === 'DELIVERED' &&
-              q.partCode.trim().toLowerCase() === d.partCode.trim().toLowerCase() &&
-              q.bufferLocation?.trim().toLowerCase() === d.bufferLocation?.trim().toLowerCase() &&
-              q.kittedQuantity === d.kittedQuantity
-          )
-      ),
-    ].sort((a, b) => new Date(b.endTime || b.createdAt).getTime() - new Date(a.endTime || a.createdAt).getTime());
+    return [...scanRecords, ...legacyQueueRecords].sort(
+      (a, b) => new Date(b.endTime || b.createdAt).getTime() - new Date(a.endTime || a.createdAt).getTime()
+    );
   },
 
   async syncKittingHistoryDataFromCloud(forceFetch: boolean = false): Promise<void> {
@@ -6091,18 +6026,20 @@ export const storageService = {
             const kQty = k.kittedQuantity || k.rawQuantity || 0;
             if (kQty <= remainingToDeliver) {
               k.status = 'DELIVERED';
-              k.endTime = new Date().toISOString();
+              if (!k.endTime) {
+                k.endTime = k.createdAt || new Date().toISOString();
+              }
               remainingToDeliver -= kQty;
               queueChanged = true;
             } else {
-              // Partial delivery: split into DELIVERED and remaining IN_BUFFER
+              // Partial delivery: split into DELIVERED and remaining IN_BUFFER (preserve original scan endTime)
               const deliveredPart: KittingQueueItem = {
                 ...k,
                 id: `${k.id}-del-${Date.now()}`,
                 rawQuantity: remainingToDeliver,
                 kittedQuantity: remainingToDeliver,
                 status: 'DELIVERED',
-                endTime: new Date().toISOString(),
+                endTime: k.endTime || k.createdAt || new Date().toISOString(),
               };
               k.rawQuantity = kQty - remainingToDeliver;
               k.kittedQuantity = kQty - remainingToDeliver;
@@ -8291,6 +8228,19 @@ export const storageService = {
     return newLog;
   },
 
+  async deleteKittingScanLog(id: string): Promise<boolean> {
+    const logs = this.getKittingScanLogs();
+    const filtered = logs.filter((l) => l.id !== id);
+    if (filtered.length === logs.length) return false;
+    safeSetRaw(KITTING_SCAN_LOGS_KEY, JSON.stringify(filtered));
+    try {
+      const ok = await supabaseKeyStore.set(STORAGE_KEYS.KITTING_SCAN_LOGS, filtered);
+      return ok;
+    } catch {
+      return false;
+    }
+  },
+
   /**
    * Lấy danh sách các lượt CHỦ ĐỘNG QUÉT tại "1. QUÉT THẺ THÙNG KITTING SMART" theo ngày.
    * TUYỆT ĐỐI KHÔNG BAO GỒM các đơn gọi hàng Andon thành công (status === 'DELIVERED' / GIAO_ANDON / materialCalls).
@@ -8363,12 +8313,13 @@ export const storageService = {
       }
     }
 
-    // 2. Đối chiếu các mục vừa quét lên kệ (CHỈ nhận status === 'IN_BUFFER', TUYỆT ĐỐI KHÔNG nhận 'DELIVERED' hay Andon)
+    // 2. Đối chiếu các mục vừa quét lên kệ (CHỈ nhận status === 'IN_BUFFER', TUYỆT ĐỐI KHÔNG nhận 'DELIVERED', 'GIAO_ANDON', hoặc 'KHO_OUTBUFFER')
     // Chỉ bổ sung nếu khung giờ của mã linh kiện đó chưa có trong scanLogs (tránh cộng trùng tồn kệ cũ)
     const queue = this.getKittingQueue();
     for (const q of queue) {
       if (q.status !== 'IN_BUFFER') continue;
-      if (q.voucherCode === 'GIAO_ANDON') continue;
+      if (q.voucherCode === 'GIAO_ANDON' || q.voucherCode === 'KHO_OUTBUFFER') continue;
+      if (q.id?.startsWith('rack-stock-') || q.id?.startsWith('delivery-')) continue;
       const ts = q.endTime || q.createdAt;
       if (!isDateMatch(ts)) continue;
       const qty = q.kittedQuantity || q.rawQuantity || 0;
@@ -8392,37 +8343,6 @@ export const storageService = {
           operatorName: q.operatorName || 'Thủ Kho',
           voucherCode: q.voucherCode,
         });
-      }
-    }
-
-    // 3. Đối chiếu linh kiện mới quét lên kệ Outbuffer (chỉ xét bItem.lastUpdated của chính linh kiện đó trong ngày)
-    const buffers = this.getBufferLocations();
-    for (const buf of buffers) {
-      const bItems = buf.items && buf.items.length > 0 ? buf.items : [];
-      for (const bItem of bItems) {
-        if (!bItem.partCode || !(bItem.currentStockQty > 0)) continue;
-        // Chỉ xét bItem.lastUpdated (không dùng buf.lastUpdated để tránh trường hợp gọi hàng Andon cập nhật kệ)
-        if (!bItem.lastUpdated || !isDateMatch(bItem.lastUpdated)) continue;
-
-        const dt = parseDateSafe(bItem.lastUpdated) || new Date(bItem.lastUpdated);
-        const slotKey = getSlotKey(dt);
-        const codeKey = bItem.partCode.trim().toUpperCase();
-        const sig = `${codeKey}__${slotKey}`;
-
-        if (!loggedPartHourSet.has(sig)) {
-          loggedPartHourSet.add(sig);
-          resultLogs.push({
-            id: `inbuf-rack-${buf.locationId}-${codeKey}`,
-            partCode: bItem.partCode,
-            partName: bItem.partName || bItem.partCode,
-            unit: bItem.unit || 'Cái',
-            quantity: bItem.currentStockQty,
-            timestamp: bItem.lastUpdated,
-            bufferLocation: buf.locationId,
-            operatorName: 'Tuấn (Thủ Kho)',
-            voucherCode: 'KITTING_SMART',
-          });
-        }
       }
     }
 
