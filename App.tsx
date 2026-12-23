@@ -335,7 +335,7 @@ export default function App() {
       {/* Main Right Workspace */}
       <div className="flex-1 flex flex-col min-w-0 h-screen overflow-y-auto">
         {/* Mobile Header Bar (Visible on mobile, hidden on desktop) */}
-        <div className="md:hidden bg-white/95 backdrop-blur-sm border-b-2 border-red-200/80 px-3 sm:px-4 py-2.5 flex items-center justify-between sticky top-0 z-30 shadow-2xs">
+        <div className="md:hidden shrink-0 bg-white/95 backdrop-blur-sm border-b-2 border-red-200/80 px-3 sm:px-4 py-2.5 flex items-center justify-between sticky top-0 z-30 shadow-xs">
           <div className="flex items-center space-x-2 sm:space-x-2.5 min-w-0">
             <button
               onClick={() => setIsMobileMenuOpen(true)}
@@ -360,15 +360,15 @@ export default function App() {
               type="button"
               onClick={handleManualSyncCloud}
               disabled={isSyncingCloud}
-              className={`px-2.5 py-1.5 rounded-xl border flex items-center space-x-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`px-3 py-1.5 rounded-xl border flex items-center space-x-1.5 text-xs font-extrabold transition-all cursor-pointer whitespace-nowrap shrink-0 shadow-sm ${
                 isSyncingCloud
-                  ? 'bg-red-100 text-red-800 border-red-300'
-                  : 'bg-emerald-50 hover:bg-emerald-100 active:bg-emerald-200 text-emerald-800 border-emerald-200 shadow-2xs'
+                  ? 'bg-amber-100 text-amber-900 border-amber-300'
+                  : 'bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white border-blue-500 ring-2 ring-blue-300/50'
               }`}
               title="Làm mới và đồng bộ dữ liệu Supabase"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin text-red-600' : 'text-emerald-700'}`} />
-              <span className="hidden xs:inline">{isSyncingCloud ? 'Đang tải...' : 'Làm mới'}</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin text-amber-700' : 'text-white'}`} />
+              <span>{isSyncingCloud ? 'Đang tải...' : 'Đồng bộ'}</span>
             </button>
 
             <button
@@ -383,30 +383,30 @@ export default function App() {
         </div>
 
         {/* Desktop Top Header Bar (Hidden on Mobile) */}
-        <div className="hidden md:flex bg-white/95 backdrop-blur-sm border-b-2 border-red-200/70 px-6 py-2.5 items-center justify-between sticky top-0 z-30 shadow-2xs relative overflow-hidden">
-          <div className="flex items-center space-x-3 relative z-10">
+        <div className="hidden md:flex shrink-0 bg-white/95 backdrop-blur-sm border-b-2 border-red-200/80 px-6 py-3 items-center justify-between sticky top-0 z-30 shadow-xs">
+          <div className="flex items-center space-x-3 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-red-50 to-emerald-50 border border-red-200/80 flex items-center justify-center shrink-0">
               <ChristmasTreeSvg className="w-6 h-6" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center space-x-2">
-                <h2 className="font-extrabold text-slate-900 text-sm tracking-tight">
+                <h2 className="font-extrabold text-slate-900 text-sm tracking-tight truncate">
                   {tabTitles[currentTab]?.title || settings.warehouseName || 'KHO LINH KIỆN'}
                 </h2>
                 <span className="text-slate-300" aria-hidden="true">·</span>
-                <span className="text-[11px] font-bold text-red-700">
+                <span className="text-[11px] font-bold text-red-700 whitespace-nowrap shrink-0">
                   Merry Christmas
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 font-medium">
+              <p className="text-[11px] text-slate-500 font-medium truncate">
                 {tabTitles[currentTab]?.subtitle || settings.companyName || 'Hệ thống Quản lý Kho Thẻ kho Điện tử'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center space-x-3 relative z-10">
+          <div className="flex items-center space-x-3 shrink-0">
             {/* Supabase Status Indicator */}
-            <div className="hidden lg:flex items-center space-x-2 px-3 py-1.5 bg-emerald-50/70 border border-emerald-200/80 rounded-xl text-xs">
+            <div className="hidden lg:flex items-center space-x-2 px-3 py-1.5 bg-emerald-50/90 border border-emerald-200 rounded-xl text-xs whitespace-nowrap">
               <span className="relative flex h-2 w-2">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-600"></span>
@@ -424,18 +424,18 @@ export default function App() {
               type="button"
               onClick={handleManualSyncCloud}
               disabled={isSyncingCloud}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-2 border shadow-xs whitespace-nowrap shrink-0 ${
+              className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer flex items-center space-x-2 border shadow-md whitespace-nowrap shrink-0 ${
                 isSyncingCloud
-                  ? 'bg-red-100 text-red-800 border-red-300'
-                  : 'bg-gradient-to-r from-red-700 via-rose-700 to-emerald-800 hover:from-red-800 hover:to-emerald-900 active:scale-95 text-white border-amber-300/40 hover:shadow-md'
+                  ? 'bg-amber-100 text-amber-900 border-amber-300'
+                  : 'bg-gradient-to-r from-blue-600 to-sky-600 hover:from-blue-700 hover:to-sky-700 active:scale-95 text-white border-blue-500 ring-2 ring-blue-300/60 hover:shadow-lg'
               }`}
               title="Đồng bộ toàn bộ dữ liệu mới nhất từ Supabase Cloud (Không cần bấm F5 lại trình duyệt)"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-4 h-4 ${isSyncingCloud ? 'animate-spin text-amber-700' : 'text-white'}`} />
               <span>{isSyncingCloud ? 'Đang đồng bộ...' : 'Làm mới / Đồng bộ Supabase'}</span>
             </button>
 
-            <HollyCornerSvg className="w-7 h-7 opacity-85 hidden xl:block" />
+            <HollyCornerSvg className="w-7 h-7 opacity-85 hidden xl:block shrink-0 pointer-events-none" />
           </div>
         </div>
 

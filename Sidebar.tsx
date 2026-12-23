@@ -228,18 +228,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             onClick={onSyncCloud}
             disabled={isSyncingCloud}
-            className={`w-full py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-between transition-all cursor-pointer border shadow-2xs ${
+            className={`w-full py-2.5 px-3 rounded-xl font-extrabold text-xs flex items-center justify-between transition-all cursor-pointer border shadow-sm ${
               isSyncingCloud
-                ? 'bg-red-100 text-red-800 border-red-300'
-                : 'bg-white hover:bg-emerald-50 text-emerald-800 border-emerald-200 hover:border-emerald-300'
+                ? 'bg-amber-100 text-amber-900 border-amber-300'
+                : 'bg-gradient-to-r from-blue-600 to-sky-600 hover:from-blue-700 hover:to-sky-700 text-white border-blue-500 ring-2 ring-blue-300/40'
             }`}
             title="Đồng bộ toàn bộ dữ liệu từ Supabase Cloud"
           >
             <div className="flex items-center space-x-2">
-              <RefreshCw className={`w-4 h-4 text-emerald-700 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-4 h-4 ${isSyncingCloud ? 'animate-spin text-amber-700' : 'text-white'}`} />
               <span>{isSyncingCloud ? 'Đang đồng bộ...' : 'Đồng bộ Supabase'}</span>
             </div>
-            <span className="text-[10px] text-slate-500 font-mono font-medium tabular-nums">
+            <span className={`text-[10px] font-mono font-bold tabular-nums ${isSyncingCloud ? 'text-amber-800' : 'text-blue-100'}`}>
               {lastSyncTime
                 ? lastSyncTime.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
                 : 'Vừa xong'}
