@@ -23,6 +23,7 @@ import {
   User,
   RefreshCw,
 } from 'lucide-react';
+import { ChristmasTreeSvg, HollyCornerSvg } from './ChristmasDecor';
 
 interface SidebarProps {
   currentTab: ViewTab;
@@ -143,22 +144,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const navContent = (
     <div className="flex flex-col h-full bg-white text-slate-800">
-      {/* Brand Header */}
-      <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-        <div className="flex items-center space-x-3">
-          <div className="w-10 h-10 bg-gradient-to-tr from-blue-700 to-indigo-600 text-white rounded-xl shadow-md flex items-center justify-center shrink-0">
-            <Boxes className="w-6 h-6" />
+      {/* Brand Header - Merry Christmas */}
+      <div className="p-4 sm:p-5 border-b border-red-900/20 bg-gradient-to-r from-red-800 via-rose-800 to-emerald-900 text-white flex items-center justify-between relative overflow-hidden">
+        <HollyCornerSvg className="w-12 h-12 absolute -right-2 -bottom-2 opacity-30 pointer-events-none" />
+        <div className="flex items-center space-x-3 relative z-10">
+          <div className="w-10 h-10 bg-white/15 border border-amber-300/40 text-white rounded-xl shadow-md flex items-center justify-center shrink-0">
+            <ChristmasTreeSvg className="w-7 h-7" />
           </div>
           <div>
-            <h1 className="font-bold text-base sm:text-lg text-blue-900 tracking-tight leading-tight">KHO LINH KIỆN</h1>
-            <p className="text-xs text-slate-400 font-medium">Thẻ Kho Điện Tử</p>
+            <h1 className="font-bold text-base sm:text-lg text-white tracking-tight leading-tight">KHO LINH KIỆN</h1>
+            <p className="text-[11px] text-amber-200 font-semibold">Merry Christmas · Thẻ Kho</p>
           </div>
         </div>
 
         {onCloseMobile && (
           <button
             onClick={onCloseMobile}
-            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl cursor-pointer"
+            className="p-2 text-red-100 hover:text-white hover:bg-white/15 rounded-xl cursor-pointer relative z-10"
             title="Đóng menu"
           >
             <X className="w-5 h-5" />
@@ -167,17 +169,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Navigation Links */}
-      <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-        <div className="px-3 py-1.5 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+      <nav className="flex-1 p-3 space-y-1 overflow-y-auto bg-gradient-to-b from-white via-rose-50/15 to-emerald-50/20">
+        <div className="px-3 py-1.5 text-[11px] font-bold text-emerald-800/70 uppercase tracking-wider">
           Chức năng được cấp quyền ({menuItems.length})
         </div>
         {menuItems.map((item) => {
           const Icon = item.icon;
           const isActive = currentTab === item.id;
+          const isFeaturedAndon = item.id === 'andon_request' || item.id === 'andon_calling';
           return (
             <React.Fragment key={item.id}>
               {item.section && (
-                <div className="px-3 pt-3 pb-1 text-[11px] font-extrabold text-slate-400 uppercase tracking-wider">
+                <div className="px-3 pt-3 pb-1 text-[11px] font-extrabold text-red-800/70 uppercase tracking-wider">
                   {item.section}
                 </div>
               )}
@@ -185,17 +188,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={() => handleSelect(item.id)}
                 className={`w-full flex items-center justify-between px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors duration-150 group cursor-pointer ${
                   isActive
-                    ? 'bg-blue-50 text-blue-700 shadow-xs border border-blue-200/60'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                    ? 'bg-gradient-to-r from-red-50 to-emerald-50/80 text-red-800 shadow-xs border border-red-200/80'
+                    : isFeaturedAndon
+                    ? 'text-slate-700 hover:bg-red-50/60 hover:text-red-800 border border-transparent hover:border-red-100'
+                    : 'text-slate-600 hover:bg-emerald-50/50 hover:text-emerald-900'
                 }`}
               >
                 <div className="flex items-center space-x-3">
-                  <Icon className={`w-5 h-5 transition-transform duration-150 ${isActive ? 'scale-105 text-blue-600' : 'text-slate-400 group-hover:text-slate-600'}`} />
-                  <span>{item.label}</span>
+                  <Icon
+                    className={`w-5 h-5 transition-transform duration-150 ${
+                      isActive
+                        ? 'scale-105 text-red-700'
+                        : isFeaturedAndon
+                        ? 'text-red-600/80 group-hover:text-red-700'
+                        : 'text-slate-400 group-hover:text-emerald-700'
+                    }`}
+                  />
+                  <span className="text-left leading-snug">{item.label}</span>
                 </div>
                 {item.badge !== undefined && (
                   <span
-                    className={`px-2 py-0.5 text-xs font-bold text-white rounded-full ${
+                    className={`px-2 py-0.5 text-xs font-bold text-white rounded-full tabular-nums ${
                       item.badgeColor || 'bg-amber-500'
                     }`}
                   >
@@ -210,23 +223,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Cloud Sync Status & Action Button */}
       {onSyncCloud && (
-        <div className="p-3 border-t border-slate-100 bg-slate-50/60">
+        <div className="p-3 border-t border-red-100 bg-rose-50/40">
           <button
             type="button"
             onClick={onSyncCloud}
             disabled={isSyncingCloud}
             className={`w-full py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-between transition-all cursor-pointer border shadow-2xs ${
               isSyncingCloud
-                ? 'bg-blue-100 text-blue-800 border-blue-300'
-                : 'bg-white hover:bg-blue-50 text-blue-700 border-blue-200 hover:border-blue-300'
+                ? 'bg-red-100 text-red-800 border-red-300'
+                : 'bg-white hover:bg-emerald-50 text-emerald-800 border-emerald-200 hover:border-emerald-300'
             }`}
             title="Đồng bộ toàn bộ dữ liệu từ Supabase Cloud"
           >
             <div className="flex items-center space-x-2">
-              <RefreshCw className={`w-4 h-4 text-blue-600 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-4 h-4 text-emerald-700 ${isSyncingCloud ? 'animate-spin' : ''}`} />
               <span>{isSyncingCloud ? 'Đang đồng bộ...' : 'Đồng bộ Supabase'}</span>
             </div>
-            <span className="text-[10px] text-slate-400 font-mono font-medium">
+            <span className="text-[10px] text-slate-500 font-mono font-medium tabular-nums">
               {lastSyncTime
                 ? lastSyncTime.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
                 : 'Vừa xong'}
@@ -237,17 +250,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* User Account Profile Footer */}
       {currentUser && (
-        <div className="p-3.5 border-t border-slate-100 bg-slate-50/80 space-y-2">
-          <div className="p-2.5 bg-white border border-slate-200/80 rounded-2xl shadow-2xs space-y-2">
+        <div className="p-3.5 border-t border-red-100 bg-gradient-to-b from-slate-50/80 to-emerald-50/40 space-y-2">
+          <div className="p-2.5 bg-white border border-red-200/70 rounded-2xl shadow-2xs space-y-2">
             <div className="flex items-center space-x-2.5 min-w-0">
-              <div className="w-8 h-8 bg-blue-600 text-white font-black text-xs rounded-xl flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 bg-gradient-to-br from-red-700 to-emerald-800 text-white font-black text-xs rounded-xl flex items-center justify-center shrink-0">
                 {currentUser.fullName ? currentUser.fullName.slice(0, 2).toUpperCase() : 'US'}
               </div>
               <div className="min-w-0 flex-1">
                 <h4 className="font-extrabold text-slate-900 text-xs truncate">
                   {currentUser.fullName}
                 </h4>
-                <p className="text-[10px] text-blue-700 font-bold truncate">
+                <p className="text-[10px] text-red-700 font-bold truncate">
                   {currentUser.roleTitle}
                 </p>
               </div>
@@ -255,7 +268,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
             <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-slate-100">
               <span className="font-mono text-slate-500">@{currentUser.username}</span>
-              <span className="text-emerald-600 font-bold">● Đang hoạt động</span>
+              <span className="text-emerald-700 font-bold">Đang hoạt động</span>
             </div>
           </div>
 

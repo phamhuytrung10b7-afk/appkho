@@ -4,6 +4,7 @@ import { BufferLocationMap, BufferPartItem, WarehouseLocation, Part } from './ty
 import { storageService } from './storage';
 import { LocationQrPrintModal } from './LocationQrPrintModal';
 import { smartFuzzySearch } from './fuzzySearch';
+import { ChristmasLightsGarland, ChristmasTreeSvg } from './ChristmasDecor';
 import {
   LayoutGrid,
   QrCode,
@@ -543,14 +544,20 @@ export const BufferMapView: React.FC<BufferMapViewProps> = ({ buffers, onRefresh
 
   return (
     <div className="space-y-6">
-      {/* Top Banner */}
-      <div className="bg-gradient-to-r from-emerald-800 via-teal-800 to-cyan-900 text-white rounded-3xl p-6 shadow-xl relative overflow-hidden">
-        <div className="absolute top-0 right-0 -mt-8 -mr-8 w-48 h-48 bg-white/10 rounded-full blur-2xl pointer-events-none" />
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+      {/* Top Banner - Christmas Edition */}
+      <div className="bg-gradient-to-r from-emerald-900 via-emerald-800 to-red-900 text-white rounded-3xl shadow-xl relative overflow-hidden border-2 border-amber-300/40">
+        <ChristmasLightsGarland className="opacity-95" />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-4 -bottom-5 opacity-15"
+        >
+          <ChristmasTreeSvg className="w-36 h-36" />
+        </div>
+        <div className="px-6 pb-6 pt-1 relative z-10 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="inline-flex items-center space-x-2 bg-emerald-500/30 border border-emerald-300/30 text-emerald-200 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">
-              <LayoutGrid className="w-3.5 h-3.5 text-emerald-300" />
-              <span>OUTBUFFER LIVE MATRIX GRID</span>
+            <div className="inline-flex items-center space-x-2 bg-amber-400/20 border border-amber-300/35 text-amber-200 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">
+              <LayoutGrid className="w-3.5 h-3.5 text-amber-300" />
+              <span>OUTBUFFER LIVE MATRIX • NOEL</span>
             </div>
             <h1 className="text-xl sm:text-2xl font-black text-white">
               Sơ Đồ Trực Quan Kệ OUTBUFFER

@@ -5,6 +5,7 @@ import { BatchPrintQrModal } from './BatchPrintQrModal';
 import { ContainerImportPrintModal } from './ContainerImportPrintModal';
 import { FifoDetailModal } from './FifoDetailModal';
 import { smartFuzzySearch } from './fuzzySearch';
+import { HollyCornerSvg } from './ChristmasDecor';
 import {
   Package,
   Plus,
@@ -280,10 +281,11 @@ export const PartsListView: React.FC<PartsListViewProps> = ({
       )}
 
       {/* Top Header & Actions */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-        <div>
+      <div className="relative overflow-hidden flex flex-col md:flex-row md:items-center justify-between gap-4 bg-gradient-to-r from-white via-rose-50/35 to-emerald-50/45 p-5 rounded-2xl border-2 border-red-200/80 shadow-xs">
+        <HollyCornerSvg className="pointer-events-none absolute -top-2 -right-2 w-10 h-10 opacity-35" />
+        <div className="relative z-10">
           <h2 className="text-lg font-bold text-slate-800 flex items-center">
-            <Package className="w-5 h-5 text-blue-600 mr-2" />
+            <Package className="w-5 h-5 text-red-700 mr-2" />
             Danh Sách Linh Kiện Trong Kho ({filteredParts.length})
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">

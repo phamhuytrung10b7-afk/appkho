@@ -15,6 +15,7 @@ import {
   BellRing,
   Package,
 } from 'lucide-react';
+import { ChristmasSnowfall, ChristmasTreeSvg, ChristmasLightsGarland } from './ChristmasDecor';
 
 interface LoginViewProps {
   onLoginSuccess: (user: UserAccount) => void;
@@ -54,13 +55,17 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, warehouseN
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-blue-950 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 text-slate-100">
-      <div className="max-w-md mx-auto w-full space-y-8">
+    <div className="min-h-screen bg-gradient-to-br from-emerald-950 via-slate-900 to-red-950 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 text-slate-100 relative overflow-hidden">
+      <ChristmasSnowfall />
+      <div className="max-w-md mx-auto w-full space-y-7 relative z-10">
         {/* Brand Header */}
         <div className="text-center space-y-3">
-          <div className="inline-flex items-center justify-center w-16 h-16 bg-blue-600 text-white rounded-2xl shadow-xl shadow-blue-500/20 ring-4 ring-blue-400/20 mb-2">
-            <Boxes className="w-9 h-9" />
+          <div className="inline-flex items-center justify-center w-18 h-18 bg-white/10 text-white rounded-2xl shadow-xl ring-4 ring-amber-400/25 mb-1 border border-amber-300/30">
+            <ChristmasTreeSvg className="w-12 h-12" />
           </div>
+          <p className="text-xs font-extrabold uppercase tracking-widest text-amber-300">
+            Merry Christmas & Happy Holidays
+          </p>
           <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white uppercase">
             {warehouseName || 'HỆ THỐNG KHO LINH KIỆN TRUNG TÂM'}
           </h1>
@@ -70,10 +75,14 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, warehouseN
         </div>
 
         {/* Form Box */}
-        <div className="bg-white text-slate-900 rounded-3xl p-6 sm:p-8 shadow-2xl border border-slate-200/80 space-y-6">
+        <div className="bg-white text-slate-900 rounded-3xl shadow-2xl border-2 border-red-200/60 overflow-hidden">
+          <div className="bg-gradient-to-r from-red-800 to-emerald-900 px-6 pt-2 pb-1">
+            <ChristmasLightsGarland />
+          </div>
+          <div className="p-6 sm:p-8 space-y-6">
           <div className="border-b border-slate-100 pb-4">
             <h2 className="text-xl font-black text-slate-900 flex items-center space-x-2">
-              <Lock className="w-5 h-5 text-blue-600" />
+              <Lock className="w-5 h-5 text-red-700" />
               <span>Đăng Nhập Tài Khoản</span>
             </h2>
             <p className="text-xs text-slate-500 mt-1">Nhập tên đăng nhập & mật khẩu của bạn để tiếp tục</p>
@@ -133,7 +142,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, warehouseN
             <button
               type="submit"
               disabled={isLoading}
-              className="w-full py-3.5 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-extrabold rounded-xl text-sm tracking-wide shadow-md shadow-blue-500/20 transition-all cursor-pointer flex items-center justify-center space-x-2 mt-2"
+              className="w-full py-3.5 bg-gradient-to-r from-red-700 to-emerald-800 hover:from-red-800 hover:to-emerald-900 text-white font-extrabold rounded-xl text-sm tracking-wide shadow-md transition-all cursor-pointer flex items-center justify-center space-x-2 mt-2"
             >
               {isLoading ? (
                 <span>Đang xác thực...</span>
@@ -145,6 +154,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, warehouseN
               )}
             </button>
           </form>
+          </div>
         </div>
       </div>
     </div>

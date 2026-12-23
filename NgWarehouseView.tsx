@@ -2,6 +2,7 @@ import React, { useState, useMemo, useRef } from 'react';
 import { Part, Transaction, AppSettings, TransactionType } from './types';
 import { storageService } from './storage';
 import { SearchableSelect, SelectOption } from './SearchableSelect';
+import { ChristmasLightsGarland } from './ChristmasDecor';
 import {
   ShieldAlert,
   ArrowDownLeft,
@@ -469,7 +470,8 @@ export const NgWarehouseView: React.FC<NgWarehouseViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Top Banner Header */}
-      <div className="bg-gradient-to-r from-rose-900 via-red-900 to-slate-900 text-white rounded-2xl p-6 shadow-xl border border-rose-800/60 relative overflow-hidden">
+      <div className="bg-gradient-to-r from-rose-900 via-red-900 to-emerald-950 text-white rounded-2xl p-6 pt-0 shadow-xl border-2 border-amber-300/35 relative overflow-hidden">
+        <ChristmasLightsGarland className="opacity-85 mb-2 -mx-6" />
         <div className="absolute right-0 top-0 translate-x-10 -translate-y-6 opacity-10 pointer-events-none">
           <ShieldAlert className="w-64 h-64 text-white" />
         </div>

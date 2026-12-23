@@ -36,3 +36,50 @@ video {
   height: 100% !important;
 }
 
+/* Lightweight GPU-only Christmas Snowfall & Twinkle animations (Zero JS timers, Zero network/cache) */
+@keyframes christmasSnowFall {
+  0% {
+    transform: translate3d(0, -8vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.72;
+  }
+  85% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(18px, 105vh, 0) rotate(180deg);
+    opacity: 0;
+  }
+}
+
+@keyframes christmasLightTwinkle {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+.christmas-snowflake {
+  position: absolute;
+  top: -6vh;
+  will-change: transform, opacity;
+  animation: christmasSnowFall linear infinite;
+}
+
+.christmas-twinkle {
+  will-change: transform, opacity;
+  animation: christmasLightTwinkle 2.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .christmas-snowflake,
+  .christmas-twinkle {
+    animation: none !important;
+  }
+}

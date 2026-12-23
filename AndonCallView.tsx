@@ -39,6 +39,13 @@ import {
   Calendar,
   Filter,
 } from 'lucide-react';
+import {
+  ChristmasLightsGarland,
+  ChristmasTreeSvg,
+  HollyCornerSvg,
+  ChristmasOrnamentSvg,
+  ChristmasGiftSvg,
+} from './ChristmasDecor';
 
 interface AndonCallViewProps {
   materialCalls: MaterialCallRequest[];
@@ -1055,25 +1062,36 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Top Banner */}
-      <div className="bg-gradient-to-r from-amber-700 via-orange-800 to-rose-900 text-white rounded-3xl p-6 shadow-xl relative overflow-hidden">
-        <div className="absolute top-0 right-0 -mt-8 -mr-8 w-48 h-48 bg-white/10 rounded-full blur-2xl pointer-events-none" />
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="inline-flex items-center space-x-2 bg-amber-500/30 border border-amber-300/30 text-amber-200 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">
-              <BellRing className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
-              <span>ANDON MATERIAL CALL & DELIVERY SYSTEM</span>
+      {/* Top Banner - Merry Christmas Andon Edition */}
+      <div className="bg-gradient-to-r from-red-900 via-rose-800 to-emerald-900 text-white rounded-3xl shadow-xl relative overflow-hidden border-2 border-amber-300/45">
+        <ChristmasLightsGarland className="opacity-95" />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-4 -bottom-5 opacity-15"
+        >
+          <ChristmasTreeSvg className="w-40 h-40" />
+        </div>
+        <div className="px-5 pb-6 pt-2 sm:px-7 relative z-10 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-4">
+            <div className="hidden sm:flex w-14 h-14 rounded-2xl bg-white/15 border border-amber-200/40 items-center justify-center shrink-0 shadow-inner mt-1">
+              <ChristmasGiftSvg className="w-10 h-10" />
             </div>
-            <h1 className="text-xl sm:text-2xl font-black text-white">
-              {viewMode === 'andon_request' && '1. Sản Xuất Gọi Hàng (Andon Call)'}
-              {viewMode === 'andon_calling' && '2. Đơn Yêu Cầu Đang Gọi (Chờ Nhận Giao)'}
-              {viewMode === 'andon_delivering' && '3. Đang Trên Đường Vận Chuyển (In Transit)'}
-              {viewMode === 'andon_history' && '4. Lịch Sử Giao Cấp Hàng (Andon)'}
-              {(!isSpecificTab) && 'Gọi Hàng & Giao Hàng Dây Chuyền (Andon Call)'}
-            </h1>
-            <p className="text-amber-100 text-xs sm:text-sm max-w-2xl">
-              Hệ thống tín hiệu Andon thời gian thực: Dây chuyền tìm chọn mã linh kiện & số lượng cần gọi, bộ phận Logistics tự động định vị vị trí kệ Outbuffer cấp hàng.
-            </p>
+            <div className="space-y-1">
+              <div className="inline-flex items-center space-x-2 bg-amber-400/20 border border-amber-300/40 text-amber-200 px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider">
+                <BellRing className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
+                <span>MERRY CHRISTMAS • ANDON MATERIAL CALL</span>
+              </div>
+              <h1 className="text-xl sm:text-2xl font-black text-white">
+                {viewMode === 'andon_request' && '1. Sản Xuất Gọi Hàng (Andon Call)'}
+                {viewMode === 'andon_calling' && '2. Đơn Yêu Cầu Đang Gọi (Chờ Nhận Giao)'}
+                {viewMode === 'andon_delivering' && '3. Đang Trên Đường Vận Chuyển (In Transit)'}
+                {viewMode === 'andon_history' && '4. Lịch Sử Giao Cấp Hàng (Andon)'}
+                {(!isSpecificTab) && 'Gọi Hàng & Giao Hàng Dây Chuyền (Andon Call)'}
+              </h1>
+              <p className="text-rose-100/95 text-xs sm:text-sm max-w-2xl">
+                Hệ thống tín hiệu Andon thời gian thực: Dây chuyền tìm chọn mã linh kiện &amp; số lượng cần gọi, bộ phận Logistics tự động định vị vị trí kệ Outbuffer cấp hàng.
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -1081,10 +1099,10 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
               type="button"
               onClick={handleSyncFromCloud}
               disabled={isPullingCloud}
-              className="px-4 py-2.5 bg-white/20 hover:bg-white/30 active:scale-95 text-white font-extrabold rounded-2xl border border-white/30 shadow-xs transition-all cursor-pointer flex items-center space-x-2 text-xs"
+              className="px-4 py-2.5 bg-white/15 hover:bg-white/25 active:scale-95 text-white font-extrabold rounded-2xl border border-amber-200/35 shadow-xs transition-all cursor-pointer flex items-center space-x-2 text-xs whitespace-nowrap"
               title="Kéo toàn bộ đơn hàng và đồng bộ số tồn kệ từ Supabase Cloud"
             >
-              <RotateCcw className={`w-4 h-4 ${isPullingCloud ? 'animate-spin' : ''}`} />
+              <RotateCcw className={`w-4 h-4 text-amber-200 ${isPullingCloud ? 'animate-spin' : ''}`} />
               <span>{isPullingCloud ? 'Đang đồng bộ...' : 'Đồng Bộ Supabase Cloud'}</span>
             </button>
 
@@ -1092,20 +1110,20 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
               type="button"
               onClick={handleManualRefreshStock}
               disabled={isPullingCloud}
-              className="px-4 py-2.5 bg-emerald-600/90 hover:bg-emerald-600 active:scale-95 text-white font-extrabold rounded-2xl border border-emerald-400/40 shadow-xs transition-all cursor-pointer flex items-center space-x-2 text-xs"
+              className="px-4 py-2.5 bg-emerald-600/90 hover:bg-emerald-600 active:scale-95 text-white font-extrabold rounded-2xl border border-emerald-300/50 shadow-xs transition-all cursor-pointer flex items-center space-x-2 text-xs whitespace-nowrap"
               title="Bấm để làm mới lại số lượng tồn trên kệ Outbuffer (Thao tác thủ công theo yêu cầu)"
             >
-              <RefreshCw className={`w-4 h-4 text-emerald-200 ${isPullingCloud ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-4 h-4 text-emerald-100 ${isPullingCloud ? 'animate-spin' : ''}`} />
               <span>{isPullingCloud ? 'Đang tải tồn...' : 'Làm Mới Tồn Kệ'}</span>
             </button>
 
-            <div className="bg-white/10 backdrop-blur-md border border-white/20 p-3 sm:p-4 rounded-2xl flex items-center space-x-3">
-              <div className="p-2 sm:p-2.5 bg-amber-400 text-amber-950 rounded-xl font-black">
+            <div className="bg-black/25 backdrop-blur-md border border-amber-300/40 p-3 sm:p-4 rounded-2xl flex items-center space-x-3">
+              <div className="p-2 sm:p-2.5 bg-gradient-to-br from-amber-300 to-amber-500 text-red-950 rounded-xl font-black shadow-xs">
                 <BellRing className="w-5 h-5 sm:w-6 sm:h-6 animate-bounce" />
               </div>
               <div>
                 <span className="text-[10px] text-amber-200 font-bold uppercase block">Tín Hiệu Đang Gọi</span>
-                <span className="text-xl sm:text-2xl font-black text-white">{callingReqs.length} Yêu Cầu</span>
+                <span className="text-xl sm:text-2xl font-black text-white tabular-nums">{callingReqs.length} Yêu Cầu</span>
               </div>
             </div>
           </div>
@@ -1136,20 +1154,28 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
       )}
 
       {/* Main Container */}
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-3xl border-2 border-red-200/70 shadow-xs overflow-hidden">
         {/* SECTION: ĐƠN YÊU CẦU ĐANG GỌI */}
         {effectiveTab === 'calling' && (
-          <div className="p-4 sm:p-6 space-y-6">
-            {/* Active Delivering Staff Picker */}
-            <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center space-x-2 text-amber-900 font-bold text-xs">
-                <User className="w-4 h-4 text-amber-700" />
-                <span>Nhân Viên Logistics / Thủ Kho Nhận Giao Hàng:</span>
+          <div className="p-4 sm:p-6 space-y-6 bg-gradient-to-b from-rose-50/30 via-white to-emerald-50/20">
+            {/* Active Delivering Staff Picker - Festive Noel Dispatch Bar */}
+            <div className="relative overflow-hidden p-4 bg-gradient-to-r from-red-50 via-amber-50/70 to-emerald-50 border-2 border-red-200 rounded-2xl flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+              <HollyCornerSvg className="pointer-events-none absolute -top-2 -right-2 w-10 h-10 opacity-45" />
+              <div className="flex items-center space-x-2.5 text-red-900 font-extrabold text-xs relative z-10">
+                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-red-600 to-rose-700 text-white flex items-center justify-center shadow-xs">
+                  <User className="w-4 h-4" />
+                </div>
+                <div>
+                  <span className="block text-[10px] uppercase tracking-wider text-emerald-800 font-black">
+                    Đội Giao Nhận Giáng Sinh
+                  </span>
+                  <span>Nhân Viên Logistics / Thủ Kho Nhận Giao Hàng:</span>
+                </div>
               </div>
               <select
                 value={delivererName}
                 onChange={(e) => setDelivererName(e.target.value)}
-                className="px-3.5 py-1.5 bg-white border border-amber-300 rounded-xl font-bold text-slate-900 text-xs focus:ring-2 focus:ring-amber-500 shadow-2xs"
+                className="relative z-10 px-3.5 py-2 bg-white border-2 border-emerald-300 rounded-xl font-bold text-slate-900 text-xs focus:ring-2 focus:ring-emerald-500 shadow-2xs"
               >
                 {currentUser && (
                   <option value={`${currentUser.fullName} (${currentUser.roleTitle || currentUser.username})`}>
@@ -1174,54 +1200,74 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
 
             {/* Calling Requests List */}
             <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-200 pb-2 gap-1">
-                <div>
-                  <h3 className="font-extrabold text-sm text-slate-900 flex items-center space-x-2">
-                    <Bell className="w-4 h-4 text-red-500 animate-pulse" />
-                    <span>Danh Sách Đơn Yêu Cầu Đang Phát Tín Hiệu Gọi Hàng (Calling Requests)</span>
-                  </h3>
-                  <p className="text-[11px] text-slate-500 italic">
-                    * Tự động ưu tiên FIFO: Yêu cầu gọi trước xếp trên cùng để xử lý cấp hàng trước
-                  </p>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b-2 border-red-100 pb-3 gap-2">
+                <div className="flex items-start gap-2.5">
+                  <ChristmasOrnamentSvg color="#DC2626" className="w-7 h-8 shrink-0 hidden sm:block" />
+                  <div>
+                    <h3 className="font-black text-sm sm:text-base text-slate-900 flex items-center space-x-2">
+                      <Bell className="w-4 h-4 text-red-600 animate-pulse shrink-0" />
+                      <span>Danh Sách Đơn Yêu Cầu Đang Phát Tín Hiệu Gọi Hàng (Calling Requests)</span>
+                    </h3>
+                    <p className="text-[11px] text-slate-600 italic">
+                      * Tự động ưu tiên FIFO: Yêu cầu gọi trước xếp trên cùng để xử lý cấp hàng trước
+                    </p>
+                  </div>
                 </div>
                 <div className="flex items-center space-x-2 self-start sm:self-auto">
                   {isAdmin && callingReqs.length > 0 && (
                     <button
                       type="button"
                       onClick={handleAdminClearAllCalling}
-                      className="px-3 py-1 bg-rose-700 hover:bg-rose-800 text-white font-bold text-xs rounded-xl shadow-2xs transition-all cursor-pointer flex items-center space-x-1"
+                      className="px-3 py-1.5 bg-rose-700 hover:bg-rose-800 text-white font-bold text-xs rounded-xl shadow-2xs transition-all cursor-pointer flex items-center space-x-1 whitespace-nowrap"
                       title="Admin: Dọn sạch vĩnh viễn toàn bộ đơn đang gọi rác/thử nghiệm"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Xóa Tất Cả ({callingReqs.length} Đơn)</span>
                     </button>
                   )}
-                  <span className="text-xs font-bold text-red-600 bg-red-50 px-2.5 py-0.5 rounded-full border border-red-200">
-                    {callingReqs.length} Đơn
+                  <span className="text-xs font-black text-white bg-gradient-to-r from-red-600 to-emerald-700 px-3 py-1 rounded-full border border-amber-300/60 shadow-xs whitespace-nowrap">
+                    {callingReqs.length} Đơn Đang Chờ
                   </span>
                 </div>
               </div>
 
               {callingReqs.length === 0 ? (
-                <div className="p-8 text-center text-slate-400 bg-slate-50 rounded-2xl border border-dashed border-slate-200 italic text-xs">
-                  Hiện không có yêu cầu gọi hàng mới nào từ Dây Chuyền.
+                <div className="p-10 text-center bg-gradient-to-br from-emerald-50/70 via-white to-red-50/60 rounded-3xl border-2 border-dashed border-emerald-300 space-y-3">
+                  <ChristmasTreeSvg className="w-16 h-16 mx-auto" />
+                  <p className="text-sm font-black text-emerald-900">
+                    Hiện không có yêu cầu gọi hàng mới nào từ Dây Chuyền
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Chúc bộ phận Logistics một ca làm việc mùa Giáng Sinh an lành &amp; thuận lợi!
+                  </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                   {callingReqs.map((req, idx) => (
                     <div
                       key={req.requestId}
-                      className="p-5 bg-white border-2 border-red-200 rounded-2xl shadow-xs hover:shadow-md transition-all space-y-3 relative overflow-hidden"
+                      className={`p-5 bg-white rounded-3xl shadow-sm hover:shadow-lg transition-all space-y-3 relative overflow-hidden border-2 ${
+                        idx === 0
+                          ? 'border-red-400 ring-2 ring-amber-300/50'
+                          : 'border-emerald-200 hover:border-red-300'
+                      }`}
                     >
+                      {/* Subtle Christmas Corner Garland Accent */}
+                      <HollyCornerSvg className="pointer-events-none absolute -top-2 -right-2 w-12 h-12 opacity-40" />
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-red-600 via-amber-400 to-emerald-600"
+                      />
+
                       {/* Priority Badge */}
-                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-red-100">
+                      <div className="flex items-center justify-between gap-2 pb-2 pt-1 border-b border-red-100 relative z-10">
                         <span
-                          className={`px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider shadow-xs flex items-center space-x-1 ${
+                          className={`px-3 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider shadow-xs flex items-center space-x-1 ${
                             idx === 0
-                              ? 'bg-red-600 text-white ring-2 ring-red-400 animate-pulse'
+                              ? 'bg-gradient-to-r from-red-600 to-rose-700 text-white ring-2 ring-amber-300 animate-pulse'
                               : idx === 1
-                              ? 'bg-amber-500 text-slate-950 font-black'
-                              : 'bg-slate-700 text-white font-bold'
+                              ? 'bg-gradient-to-r from-amber-400 to-amber-500 text-slate-950 font-black'
+                              : 'bg-emerald-800 text-white font-bold'
                           }`}
                         >
                           <Zap className="w-3 h-3" />
@@ -1230,29 +1276,29 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
                           </span>
                         </span>
                         {req.isDirectKitting ? (
-                          <span className="px-2.5 py-0.5 bg-amber-100 text-amber-900 text-[10px] font-black uppercase rounded-md tracking-wide">
+                          <span className="px-2.5 py-0.5 bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black uppercase rounded-md tracking-wide mr-4">
                             📦 BÓC TÁCH KITTING
                           </span>
                         ) : (
-                          <span className="px-2.5 py-0.5 bg-red-100 text-red-900 text-[10px] font-black uppercase rounded-md tracking-wide">
+                          <span className="px-2.5 py-0.5 bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-black uppercase rounded-md tracking-wide mr-4">
                             ⚡ OUTBUFFER
                           </span>
                         )}
                       </div>
 
                       {/* Required Time Highlight Badge */}
-                      <div className="p-2.5 bg-gradient-to-r from-amber-50 to-orange-50 border-2 border-amber-300 rounded-xl flex items-center justify-between gap-2 text-xs font-black text-amber-950 shadow-2xs">
-                        <span className="flex items-center space-x-1.5 text-amber-900">
-                          <Clock className="w-4 h-4 text-rose-600 shrink-0 animate-pulse" />
+                      <div className="p-2.5 bg-gradient-to-r from-red-50 via-amber-50 to-orange-50 border-2 border-amber-300 rounded-xl flex items-center justify-between gap-2 text-xs font-black text-amber-950 shadow-2xs">
+                        <span className="flex items-center space-x-1.5 text-red-900">
+                          <Clock className="w-4 h-4 text-red-600 shrink-0 animate-pulse" />
                           <span>⏰ GIỜ CẦN CHÍNH XÁC:</span>
                         </span>
-                        <span className="text-sm font-mono font-black text-rose-950 bg-rose-100 px-3 py-0.5 rounded-lg border border-rose-300 shadow-2xs">
+                        <span className="text-sm font-mono font-black text-red-950 bg-white px-3 py-0.5 rounded-lg border-2 border-red-300 shadow-2xs">
                           {req.requiredTime || 'Càng sớm càng tốt'}
                         </span>
                       </div>
 
                       {/* Call Timestamp Highlight */}
-                      <div className="p-2.5 bg-rose-50/90 border border-rose-200 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="p-2.5 bg-rose-50/70 border border-rose-200 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
                         <div className="flex items-center space-x-2 text-slate-800">
                           <Clock className="w-4 h-4 text-red-600 shrink-0 animate-spin-slow" />
                           <span>
@@ -1265,31 +1311,31 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
                       </div>
 
                       <div className="space-y-1.5 pt-1">
-                        <span className="text-amber-900 font-bold text-xs block">
+                        <span className="text-emerald-900 font-bold text-xs block">
                           📍 Nơi Nhận: <strong className="text-slate-900 text-sm font-extrabold">{req.assemblyLine}</strong>
                         </span>
 
                         {/* PART NAME & PROMINENT LARGE QUANTITY BOX */}
-                        <div className="flex items-start justify-between gap-3 p-3 bg-slate-50 border border-slate-200 rounded-2xl">
+                        <div className="flex items-start justify-between gap-3 p-3 bg-gradient-to-br from-slate-50 to-emerald-50/40 border border-emerald-200 rounded-2xl">
                           <div className="flex-1 min-w-0">
                             <h4 className="text-base sm:text-lg font-black text-slate-900 leading-snug">
                               {req.partName}
                             </h4>
                             <div className="mt-1 flex flex-wrap items-center gap-1.5">
                               <span className="text-[11px] font-bold text-slate-500">Mã LK:</span>
-                              <span className="font-mono font-black text-purple-800 text-xs bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-lg inline-block">
+                              <span className="font-mono font-black text-red-800 text-xs bg-red-50 border border-red-200 px-2 py-0.5 rounded-lg inline-block">
                                 {req.partCode}
                               </span>
                             </div>
                           </div>
 
-                          {/* Số lượng hiển thị to ngang bằng cỡ chữ tên linh kiện */}
-                          <div className="shrink-0 bg-emerald-600 text-white rounded-xl px-3.5 py-2 shadow-xs flex flex-col items-center sm:items-end justify-center min-w-[110px]">
-                            <span className="text-[9px] font-black uppercase tracking-wider text-emerald-100">
+                          {/* Số lượng hiển thị to rõ */}
+                          <div className="shrink-0 bg-gradient-to-br from-emerald-700 to-emerald-900 text-white rounded-xl px-3.5 py-2 shadow-sm border border-amber-300/40 flex flex-col items-center sm:items-end justify-center min-w-[110px]">
+                            <span className="text-[9px] font-black uppercase tracking-wider text-amber-200">
                               SỐ LƯỢNG:
                             </span>
                             <div className="flex items-baseline space-x-1 mt-0.5">
-                              <span className="text-xl sm:text-2xl font-black font-mono leading-none tracking-tight">
+                              <span className="text-xl sm:text-2xl font-black font-mono leading-none tracking-tight tabular-nums">
                                 {req.requestedQty.toLocaleString('vi-VN')}
                               </span>
                               <span className="text-xs sm:text-sm font-black text-emerald-100 uppercase">
@@ -1307,7 +1353,7 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
                             <span>LỘ TRÌNH KITTING CROSS-DOCKING:</span>
                           </span>
                           <p className="font-bold text-slate-800 text-xs leading-relaxed">
-                            1. Đến Khu Bóc Tách Kitting lấy <strong className="text-base font-black text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-lg border border-emerald-300 font-mono inline-block">[{req.requestedQty} {req.unit}]</strong> <br />
+                            1. Đến Khu Bóc Tách Kitting lấy <strong className="text-base font-black text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-lg border border-emerald-300 font-mono inline-block">[{req.requestedQty} {req.unit}]</strong> <br />
                             2. Giao trực tiếp tới <strong className="text-slate-900 font-extrabold text-sm">[{req.assemblyLine}]</strong>
                           </p>
                         </div>
@@ -1315,12 +1361,12 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
                         (() => {
                           const shelfBuf = andonBuffers.find((b) => b.locationId === req.bufferLocation);
                           return (
-                            <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs space-y-1.5">
-                              <span className="font-extrabold text-blue-900 block uppercase text-[10px]">LỘ TRÌNH LẤY HÀNG OUTBUFFER:</span>
+                            <div className="p-3 bg-emerald-50/60 border border-emerald-200 rounded-xl text-xs space-y-1.5">
+                              <span className="font-extrabold text-emerald-900 block uppercase text-[10px]">LỘ TRÌNH LẤY HÀNG OUTBUFFER:</span>
                               <p className="font-bold text-slate-800 text-xs leading-relaxed">
-                                1. Đến Kệ <strong className="text-blue-700 font-mono font-black text-sm">[{req.bufferLocation}]</strong>
+                                1. Đến Kệ <strong className="text-red-700 font-mono font-black text-sm">[{req.bufferLocation}]</strong>
                                 {shelfBuf?.modelName && (
-                                  <span className="ml-1 text-blue-900 font-extrabold">
+                                  <span className="ml-1 text-emerald-900 font-extrabold">
                                     [Model: {shelfBuf.modelName}]
                                   </span>
                                 )}
@@ -1328,7 +1374,7 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
                                   <span className="ml-1 text-slate-600 font-medium">
                                     ({shelfBuf.description})
                                   </span>
-                                )} lấy <strong className="text-base font-black text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-lg border border-emerald-300 font-mono inline-block">[{req.requestedQty} {req.unit}]</strong> <br />
+                                )} lấy <strong className="text-base font-black text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-lg border border-emerald-300 font-mono inline-block">[{req.requestedQty} {req.unit}]</strong> <br />
                                 2. Giao tới <strong className="text-slate-900 font-black text-sm">[{req.assemblyLine}]</strong>
                               </p>
                             </div>
@@ -1336,8 +1382,8 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
                         })()
                       )}
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 pt-2 border-t border-slate-100">
-                        <span>Người gọi: {req.requestedBy}</span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 pt-2 border-t border-red-100">
+                        <span>Người gọi: <strong className="text-slate-800">{req.requestedBy}</strong></span>
                         <div className="flex items-center space-x-2">
                           {isAdmin && (
                             <button
@@ -1354,9 +1400,9 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
                             type="button"
                             disabled={syncingRequestIds.includes(req.requestId)}
                             onClick={() => handleStartDelivery(req.requestId)}
-                            className="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-60 disabled:cursor-wait text-white font-bold rounded-xl shadow-xs transition-all cursor-pointer flex items-center space-x-1.5"
+                            className="px-4 py-2 bg-gradient-to-r from-red-600 via-rose-700 to-emerald-700 hover:from-red-700 hover:to-emerald-800 disabled:opacity-60 disabled:cursor-wait text-white font-extrabold rounded-xl shadow-md border border-amber-300/50 transition-all cursor-pointer flex items-center space-x-1.5"
                           >
-                            <Truck className="w-3 h-3.5" />
+                            <Truck className="w-3.5 h-3.5 text-amber-200" />
                             <span>
                               {syncingRequestIds.includes(req.requestId) ? 'ĐANG ĐỒNG BỘ...' : 'NHẬN ĐƠN DELIVERY'}
                             </span>
@@ -1515,32 +1561,45 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
 
         {/* SECTION: SẢN XUẤT GỌI HÀNG (ANDON) */}
         {effectiveTab === 'request' && (
-          <div className="p-2 sm:p-6 max-w-2xl mx-auto space-y-4 w-full min-w-0">
-            <div className="p-3.5 sm:p-4 bg-amber-50 border border-amber-200 rounded-2xl flex items-center space-x-3 text-amber-900">
-              <Zap className="w-5 h-5 sm:w-6 sm:h-6 text-amber-600 shrink-0" />
-              <div>
-                <h3 className="font-bold text-xs sm:text-sm">Chế Độ Sản Xuất Bấm Gọi Hàng (Andon Call)</h3>
-                <p className="text-[11px] sm:text-xs text-amber-800">
-                  Chọn mã/tên linh kiện cần gọi và nhập số lượng, hệ thống tự động xác định vị trí kệ Outbuffer khả dụng tốt nhất.
-                </p>
+          <div className="p-3 sm:p-6 max-w-2xl mx-auto space-y-4 w-full min-w-0 bg-gradient-to-b from-rose-50/25 via-white to-emerald-50/25">
+            {/* Festive Christmas Andon Call Station Banner */}
+            <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-red-800 via-rose-700 to-emerald-800 text-white shadow-md border-2 border-amber-300/50">
+              <ChristmasLightsGarland className="opacity-95" />
+              <div className="px-4 pb-4 pt-1 flex items-center justify-between gap-3 relative z-10">
+                <div className="flex items-center space-x-3">
+                  <div className="w-11 h-11 rounded-xl bg-white/15 border border-amber-200/40 flex items-center justify-center shrink-0">
+                    <ChristmasGiftSvg className="w-8 h-8" />
+                  </div>
+                  <div>
+                    <h3 className="font-black text-xs sm:text-sm uppercase tracking-wide flex items-center gap-1.5">
+                      <span>Chế Độ Sản Xuất Bấm Gọi Hàng (Andon Noel)</span>
+                    </h3>
+                    <p className="text-[11px] sm:text-xs text-rose-100 mt-0.5">
+                      Quét QR hoặc chọn mã linh kiện cần gọi, hệ thống tự động định vị kệ Outbuffer cấp hàng nhanh nhất.
+                    </p>
+                  </div>
+                </div>
+                <ChristmasTreeSvg className="w-10 h-10 shrink-0 hidden sm:block opacity-90" />
               </div>
             </div>
 
-            <form onSubmit={handleCreateCallRequest} className="p-3.5 sm:p-6 bg-white border border-slate-200 rounded-2xl sm:rounded-3xl space-y-4 text-xs text-slate-800 shadow-xs w-full min-w-0">
-              {/* QUÉT MÃ QR PHIẾU THÔNG TIN / THẺ THÙNG (TỰ ĐỘNG LẤY TÊN, MÃ, SỐ LƯỢNG QUY CÁCH) */}
-              <div className="p-3.5 sm:p-4 bg-blue-50/80 border-2 border-blue-200 rounded-2xl space-y-3">
+            <form onSubmit={handleCreateCallRequest} className="p-3.5 sm:p-6 bg-white border-2 border-red-200/80 rounded-2xl sm:rounded-3xl space-y-4 text-xs text-slate-800 shadow-sm w-full min-w-0 relative overflow-hidden">
+              <HollyCornerSvg className="pointer-events-none absolute -top-2 -right-2 w-10 h-10 opacity-35" />
+
+              {/* QUÉT MÃ QR PHIẾU THÔNG TIN / THẺ THÙNG */}
+              <div className="relative overflow-hidden p-3.5 sm:p-4 bg-gradient-to-br from-emerald-50/90 via-white to-red-50/60 border-2 border-emerald-300 rounded-2xl space-y-3 shadow-2xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="font-extrabold text-blue-900 text-xs flex items-center space-x-2">
-                    <QrCode className="w-4 h-4 text-blue-700 animate-pulse shrink-0" />
+                  <label className="font-black text-emerald-950 text-xs flex items-center space-x-2">
+                    <QrCode className="w-4 h-4 text-red-600 animate-pulse shrink-0" />
                     <span>QUÉT MÃ QR PHIẾU THÔNG TIN / THẺ THÙNG (TỰ ĐỘNG CẤP TÊN, MÃ, SL QUY CÁCH)</span>
                   </label>
                   <div className="flex items-center space-x-2">
                     <button
                       type="button"
                       onClick={() => setIsAndonCameraScanning(!isAndonCameraScanning)}
-                      className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold shadow-2xs flex items-center space-x-1 cursor-pointer"
+                      className="px-3 py-1.5 bg-gradient-to-r from-red-600 to-rose-700 hover:from-red-700 hover:to-rose-800 text-white rounded-xl text-[11px] font-extrabold shadow-xs border border-amber-300/50 flex items-center space-x-1.5 cursor-pointer whitespace-nowrap"
                     >
-                      <QrCode className="w-3.5 h-3.5" />
+                      <QrCode className="w-3.5 h-3.5 text-amber-200" />
                       <span>{isAndonCameraScanning ? 'Ẩn Camera' : 'Quét Camera QR'}</span>
                     </button>
                   </div>
@@ -1572,7 +1631,7 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
                       }
                     }}
                     placeholder="Quét hoặc dán chuỗi QR code Phiếu Thông Tin / Thẻ Thùng..."
-                    className="w-full flex-1 px-3.5 py-2 bg-white border border-blue-300 rounded-xl font-mono text-xs font-bold text-slate-900 focus:ring-2 focus:ring-blue-500 outline-hidden"
+                    className="w-full flex-1 px-3.5 py-2 bg-white border-2 border-emerald-300 rounded-xl font-mono text-xs font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-hidden"
                   />
                   <button
                     type="button"
@@ -1580,7 +1639,7 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
                       handleParseAndonQrPayload(andonQrInputText);
                       setAndonQrInputText('');
                     }}
-                    className="w-full sm:w-auto px-4 py-2 bg-blue-800 hover:bg-blue-900 text-white rounded-xl font-extrabold text-xs cursor-pointer shadow-2xs text-center"
+                    className="w-full sm:w-auto px-4 py-2 bg-gradient-to-r from-emerald-700 to-emerald-900 hover:from-emerald-800 hover:to-emerald-950 text-white rounded-xl font-extrabold text-xs cursor-pointer shadow-xs text-center border border-amber-300/35 whitespace-nowrap"
                   >
                     Xác Nhận Quét
                   </button>
@@ -1604,9 +1663,9 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowManualForm(!showManualForm)}
-                  className="w-full sm:w-auto px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold text-xs rounded-xl transition-all cursor-pointer inline-flex items-center justify-center space-x-2 border border-slate-300 shadow-2xs"
+                  className="w-full sm:w-auto px-4 py-2.5 bg-rose-50 hover:bg-rose-100 text-red-900 font-extrabold text-xs rounded-xl transition-all cursor-pointer inline-flex items-center justify-center space-x-2 border-2 border-red-200 shadow-2xs"
                 >
-                  <SettingsIcon className="w-4 h-4 text-amber-700" />
+                  <SettingsIcon className="w-4 h-4 text-red-700" />
                   <span>{showManualForm ? 'Ẩn Form Chọn Linh Kiện Thủ Công' : '📋 Hiện Form Chọn Linh Kiện Thủ Công (Không Quét QR)'}</span>
                 </button>
               </div>
@@ -1947,9 +2006,9 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
 
                   <button
                     type="submit"
-                    className="w-full py-3 bg-amber-600 hover:bg-amber-700 text-white font-extrabold rounded-2xl shadow-md transition-all cursor-pointer flex items-center justify-center space-x-2 text-sm mt-4"
+                    className="w-full py-3.5 bg-gradient-to-r from-red-700 via-rose-700 to-emerald-700 hover:from-red-800 hover:to-emerald-800 text-white font-black rounded-2xl shadow-lg border-2 border-amber-300/60 transition-all cursor-pointer flex items-center justify-center space-x-2 text-sm mt-4"
                   >
-                    <BellRing className="w-5 h-5 animate-bounce" />
+                    <BellRing className="w-5 h-5 text-amber-200 animate-bounce" />
                     <span>GỬI YÊU CẦU CẤP HÀNG (ANDON SIGNAL)</span>
                   </button>
                 </div>
@@ -2390,32 +2449,35 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
         </div>
       )}
 
-      {/* Andon Scan Confirmation Popup Modal - Mobile First & Ultra Compact */}
+      {/* Andon Scan Confirmation Popup Modal - Christmas Edition */}
       {andonModalData && andonModalData.isOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4 animate-in fade-in">
-          <div className="bg-white rounded-3xl max-w-md sm:max-w-lg w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden relative">
+          <div className="bg-white rounded-3xl max-w-md sm:max-w-lg w-full max-h-[90vh] flex flex-col shadow-2xl border-2 border-red-300 overflow-hidden relative">
             {/* Header */}
-            <div className="p-3.5 sm:p-4 bg-gradient-to-r from-amber-50 to-orange-50 border-b border-amber-200/60 flex items-center justify-between shrink-0">
-              <div className="flex items-center space-x-2.5">
-                <div className="p-2 bg-amber-500 text-slate-950 rounded-xl shadow-xs">
-                  <Bell className="w-5 h-5 text-slate-950 animate-bounce" />
+            <div className="bg-gradient-to-r from-red-800 via-rose-700 to-emerald-800 text-white shrink-0 relative overflow-hidden">
+              <ChristmasLightsGarland className="opacity-90" />
+              <div className="px-4 pb-3.5 pt-1 flex items-center justify-between relative z-10">
+                <div className="flex items-center space-x-2.5">
+                  <div className="p-2 bg-amber-400 text-red-950 rounded-xl shadow-xs">
+                    <Bell className="w-5 h-5 text-red-950 animate-bounce" />
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-wider text-amber-200 bg-black/25 px-2 py-0.5 rounded-md inline-block border border-amber-300/30">
+                      ANDON NOEL SIGNAL
+                    </span>
+                    <h2 className="text-sm sm:text-base font-black text-white leading-tight mt-0.5">
+                      XÁC NHẬN PHIẾU GỌI LINH KIỆN
+                    </h2>
+                  </div>
                 </div>
-                <div>
-                  <span className="text-[10px] font-black uppercase tracking-wider text-amber-900 bg-amber-200/80 px-2 py-0.5 rounded-md inline-block">
-                    ANDON SIGNAL
-                  </span>
-                  <h2 className="text-sm sm:text-base font-black text-slate-900 leading-tight">
-                    XÁC NHẬN PHIẾU GỌI LINH KIỆN
-                  </h2>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setAndonModalData(null)}
+                  className="p-1.5 text-white/80 hover:text-white rounded-full hover:bg-white/15 transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setAndonModalData(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-full hover:bg-white/80 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
             </div>
 
             {/* Scrollable Modal Content */}
@@ -2657,9 +2719,9 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
               <button
                 type="button"
                 onClick={handleConfirmAndonFromModal}
-                className="w-2/3 py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl font-black text-xs shadow-md transition-all cursor-pointer flex items-center justify-center space-x-1.5"
+                className="w-2/3 py-2.5 bg-gradient-to-r from-red-600 via-rose-700 to-emerald-700 hover:from-red-700 hover:to-emerald-800 text-white rounded-xl font-black text-xs shadow-md border border-amber-300/50 transition-all cursor-pointer flex items-center justify-center space-x-1.5"
               >
-                <Bell className="w-4 h-4 text-slate-950" />
+                <Bell className="w-4 h-4 text-amber-200" />
                 <span>🔔 XÁC NHẬN GỌI HÀNG</span>
               </button>
             </div>
@@ -2695,17 +2757,20 @@ export const AndonCallView: React.FC<AndonCallViewProps> = ({
       {callSuccessModalData && callSuccessModalData.isOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
           <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl border-2 border-emerald-500 overflow-hidden text-left relative flex flex-col max-h-[92vh]">
-            {/* Modal Header */}
-            <div className="bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 p-4 sm:p-5 text-white text-center relative shrink-0">
-              <div className="w-12 h-12 bg-white/20 rounded-2xl flex items-center justify-center mx-auto mb-2 shadow-inner ring-4 ring-white/10 animate-bounce">
-                <CheckCircle2 className="w-7 h-7 text-white" />
+            {/* Modal Header - Merry Christmas Edition */}
+            <div className="bg-gradient-to-r from-emerald-800 via-emerald-700 to-red-800 text-white text-center relative shrink-0 overflow-hidden">
+              <ChristmasLightsGarland className="opacity-95" />
+              <div className="px-4 pb-5 pt-1 sm:px-5">
+                <div className="w-12 h-12 bg-white/20 rounded-2xl flex items-center justify-center mx-auto mb-2 shadow-inner ring-4 ring-amber-300/30 animate-bounce">
+                  <CheckCircle2 className="w-7 h-7 text-amber-200" />
+                </div>
+                <h3 className="text-base sm:text-lg font-black tracking-tight uppercase">
+                  Tín Hiệu Gọi Hàng Đã Phát Thành Công!
+                </h3>
+                <p className="text-[11px] sm:text-xs text-emerald-100 font-medium mt-0.5">
+                  Đã đồng bộ lên Supabase Cloud &amp; thông báo tới bộ phận Logistics
+                </p>
               </div>
-              <h3 className="text-base sm:text-lg font-black tracking-tight uppercase">
-                Tín Hiệu Gọi Hàng Đã Phát Thành Công!
-              </h3>
-              <p className="text-[11px] sm:text-xs text-emerald-100 font-medium mt-0.5">
-                Đã đồng bộ lên Supabase Cloud & thông báo tới bộ phận Logistics
-              </p>
             </div>
 
             {/* Modal Content */}

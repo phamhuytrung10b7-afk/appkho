@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Part, Transaction, AppSettings } from './types';
 import { storageService } from './storage';
 import { QRCodeSVG } from 'qrcode.react';
+import { HollyCornerSvg } from './ChristmasDecor';
 import {
   FileText,
   Search,
@@ -181,10 +182,11 @@ export const BinCardHistoryView: React.FC<BinCardHistoryViewProps> = ({
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
       {/* SEARCH & SELECT HEADER BAR */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="relative overflow-hidden bg-gradient-to-r from-white via-rose-50/30 to-emerald-50/35 p-5 rounded-2xl border-2 border-red-200/75 shadow-xs space-y-4">
+        <HollyCornerSvg className="pointer-events-none absolute -top-2 -right-2 w-10 h-10 opacity-30" />
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
           <div className="flex items-center space-x-3">
-            <div className="p-3 bg-blue-600 text-white rounded-2xl shadow-md shadow-blue-500/20">
+            <div className="p-3 bg-gradient-to-br from-red-700 to-rose-800 text-amber-200 rounded-2xl shadow-md">
               <FileText className="w-6 h-6" />
             </div>
             <div>

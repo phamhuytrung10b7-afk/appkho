@@ -1,6 +1,7 @@
 import React, { useState, useRef, useMemo, useCallback, useEffect } from 'react';
 import { Part, AppSettings, WarehouseLocation } from './types';
 import { storageService, normalizeShelfKey, getShelfKeyVariants, cleanWarehousePrefix, isRealShelfLocation } from './storage';
+import { ChristmasLightsGarland } from './ChristmasDecor';
 import {
   MapPin,
   Plus,
@@ -611,19 +612,21 @@ export const WarehouseMapView: React.FC<WarehouseMapViewProps> = ({
         className="hidden"
       />
 
-      {/* Header Banner */}
-      <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white p-5 sm:p-6 rounded-2xl shadow-md flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center space-x-4">
-          <div className="w-12 h-12 bg-blue-500/20 border border-blue-400/30 rounded-2xl flex items-center justify-center shrink-0">
-            <MapPin className="w-6 h-6 text-blue-300" />
+      {/* Header Banner - Christmas Edition */}
+      <div className="bg-gradient-to-r from-red-900 via-rose-800 to-emerald-900 text-white rounded-2xl shadow-md border-2 border-amber-300/40 relative overflow-hidden">
+        <ChristmasLightsGarland className="opacity-90" />
+        <div className="px-5 pb-5 pt-1 sm:px-6 flex flex-wrap items-center justify-between gap-4 relative z-10">
+          <div className="flex items-center space-x-4">
+            <div className="w-12 h-12 bg-white/15 border border-amber-200/40 rounded-2xl flex items-center justify-center shrink-0">
+              <MapPin className="w-6 h-6 text-amber-200" />
+            </div>
+            <div>
+              <h2 className="text-xl font-black tracking-tight">SƠ ĐỒ VỊ TRÍ KHO HÀNG</h2>
+              <p className="text-xs text-rose-100 mt-0.5">
+                Quản lý danh sách kệ, khoang lưu trữ &amp; in tem QR Code (35x22mm) quét vị trí tự động
+              </p>
+            </div>
           </div>
-          <div>
-            <h2 className="text-xl font-black tracking-tight">SƠ ĐỒ VỊ TRÍ KHO HÀNG</h2>
-            <p className="text-xs text-blue-200 mt-0.5">
-              Quản lý danh sách kệ, khoang lưu trữ & in tem QR Code (35x22mm) quét vị trí tự động
-            </p>
-          </div>
-        </div>
 
         {/* Action Buttons: Print All Labels & Excel Import */}
         <div className="flex items-center space-x-2 flex-wrap gap-2 text-xs">
@@ -656,6 +659,7 @@ export const WarehouseMapView: React.FC<WarehouseMapViewProps> = ({
             <Download className="w-4 h-4 text-amber-300" />
             <span>File Mẫu Excel</span>
           </button>
+        </div>
         </div>
       </div>
 

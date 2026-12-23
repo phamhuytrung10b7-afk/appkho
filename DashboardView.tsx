@@ -3,6 +3,13 @@ import { Part, Transaction, ViewTab } from './types';
 import { storageService } from './storage';
 import { Package, Layers, AlertTriangle, XCircle } from 'lucide-react';
 import { ProductivityReport } from './ProductivityReport';
+import {
+  ChristmasLightsGarland,
+  ChristmasTreeSvg,
+  ChristmasGiftSvg,
+  HollyCornerSvg,
+  ChristmasOrnamentSvg,
+} from './ChristmasDecor';
 
 interface DashboardViewProps {
   parts: Part[];
@@ -29,18 +36,65 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="p-4 sm:p-6 space-y-6 max-w-[1600px] mx-auto">
-      {/* TOP STATS BENTO ROW (IMAGE 2 - PRESERVED) */}
+      {/* MERRY CHRISTMAS HERO BANNER */}
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-red-800 via-rose-800 to-emerald-900 text-white shadow-xl border-2 border-amber-300/40">
+        <ChristmasLightsGarland className="opacity-95" />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-6 -bottom-6 opacity-15"
+        >
+          <ChristmasTreeSvg className="w-36 h-36" />
+        </div>
+        <div className="px-5 pb-5 pt-2 sm:px-7 sm:pb-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4 relative z-10">
+          <div className="flex items-center gap-4">
+            <div className="w-14 h-14 rounded-2xl bg-white/15 border border-amber-200/40 flex items-center justify-center shrink-0 shadow-inner">
+              <ChristmasTreeSvg className="w-11 h-11" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/50 text-amber-200 text-[11px] font-black uppercase tracking-wider whitespace-nowrap">
+                  Merry Christmas & Happy Season
+                </span>
+                <span className="text-xs font-bold text-emerald-200 hidden sm:inline">
+                  • Không khí Giáng Sinh an lành tại Kho Linh Kiện
+                </span>
+              </div>
+              <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white mt-1">
+                Chúc Mừng Giáng Sinh — Bảng Điều Hành Kho &amp; Sản Xuất
+              </h2>
+              <p className="text-xs sm:text-sm text-rose-100/90 mt-0.5">
+                Theo dõi tồn kho tức thời, cảnh báo vật tư và năng suất bóc tách Kitting trong mùa lễ hội.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0 bg-black/20 backdrop-blur-xs px-4 py-2.5 rounded-2xl border border-white/15">
+            <ChristmasGiftSvg className="w-9 h-9 shrink-0" />
+            <div>
+              <p className="text-[11px] uppercase tracking-wider font-extrabold text-amber-200">
+                Vận hành chuẩn FIFO
+              </p>
+              <p className="text-xs font-bold text-white whitespace-nowrap">
+                Sẵn sàng cấp phát dây chuyền
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* TOP STATS BENTO ROW (CHRISTMAS ACCENTED) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Total Parts */}
         <div
           onClick={() => onNavigateTab('parts')}
-          className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:shadow-md transition-all cursor-pointer flex items-center justify-between group"
+          className="relative overflow-hidden bg-white p-5 rounded-2xl border-2 border-emerald-200/80 shadow-xs hover:shadow-md hover:border-emerald-400 transition-all cursor-pointer flex items-center justify-between group"
         >
-          <div>
-            <p className="text-slate-500 text-xs font-bold uppercase tracking-wider">TỔNG MÃ LINH KIỆN</p>
-            <p className="text-2xl font-black text-slate-800 mt-1">{totalParts.toLocaleString('vi-VN')}</p>
+          <HollyCornerSvg className="pointer-events-none absolute -top-2 -right-2 w-10 h-10 opacity-35" />
+          <div className="relative z-10">
+            <p className="text-emerald-800 text-xs font-bold uppercase tracking-wider">TỔNG MÃ LINH KIỆN</p>
+            <p className="text-2xl font-black text-slate-800 mt-1 tabular-nums">{totalParts.toLocaleString('vi-VN')}</p>
           </div>
-          <div className="w-12 h-12 bg-blue-50 text-blue-600 rounded-xl flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
+          <div className="relative z-10 w-12 h-12 bg-gradient-to-br from-emerald-600 to-emerald-800 text-white rounded-xl flex items-center justify-center shrink-0 shadow-sm group-hover:scale-110 transition-transform">
             <Package className="w-6 h-6" />
           </div>
         </div>
@@ -48,13 +102,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {/* Total Stock */}
         <div
           onClick={() => onNavigateTab('parts')}
-          className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:shadow-md transition-all cursor-pointer flex items-center justify-between group"
+          className="relative overflow-hidden bg-white p-5 rounded-2xl border-2 border-red-200/80 shadow-xs hover:shadow-md hover:border-red-400 transition-all cursor-pointer flex items-center justify-between group"
         >
-          <div>
-            <p className="text-slate-500 text-xs font-bold uppercase tracking-wider">TỔNG SỐ LƯỢNG TỒN</p>
-            <p className="text-2xl font-black text-slate-800 mt-1">{totalStockQuantity.toLocaleString('vi-VN')}</p>
+          <ChristmasOrnamentSvg color="#15803D" className="pointer-events-none absolute -top-1.5 right-1 w-8 h-9 opacity-30" />
+          <div className="relative z-10">
+            <p className="text-red-800 text-xs font-bold uppercase tracking-wider">TỔNG SỐ LƯỢNG TỒN</p>
+            <p className="text-2xl font-black text-slate-800 mt-1 tabular-nums">{totalStockQuantity.toLocaleString('vi-VN')}</p>
           </div>
-          <div className="w-12 h-12 bg-emerald-50 text-emerald-600 rounded-xl flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
+          <div className="relative z-10 w-12 h-12 bg-gradient-to-br from-red-600 to-rose-800 text-white rounded-xl flex items-center justify-center shrink-0 shadow-sm group-hover:scale-110 transition-transform">
             <Layers className="w-6 h-6" />
           </div>
         </div>
@@ -62,13 +117,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {/* Low Stock Warning */}
         <div
           onClick={() => onNavigateTab('parts')}
-          className="bg-white p-5 rounded-2xl border border-amber-200 shadow-xs hover:shadow-md transition-all cursor-pointer flex items-center justify-between group bg-amber-50/20"
+          className="relative overflow-hidden bg-amber-50/40 p-5 rounded-2xl border-2 border-amber-300/80 shadow-xs hover:shadow-md hover:border-amber-400 transition-all cursor-pointer flex items-center justify-between group"
         >
-          <div>
+          <ChristmasOrnamentSvg color="#D97706" className="pointer-events-none absolute -top-1.5 right-1 w-8 h-9 opacity-30" />
+          <div className="relative z-10">
             <p className="text-amber-800 text-xs font-bold uppercase tracking-wider">SẮP HẾT HÀNG</p>
-            <p className="text-2xl font-black text-amber-600 mt-1">{lowStockParts.length}</p>
+            <p className="text-2xl font-black text-amber-600 mt-1 tabular-nums">{lowStockParts.length}</p>
           </div>
-          <div className="w-12 h-12 bg-amber-100 text-amber-600 rounded-xl flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
+          <div className="relative z-10 w-12 h-12 bg-gradient-to-br from-amber-500 to-amber-600 text-white rounded-xl flex items-center justify-center shrink-0 shadow-sm group-hover:scale-110 transition-transform">
             <AlertTriangle className="w-6 h-6" />
           </div>
         </div>
@@ -76,19 +132,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {/* Out of Stock Alert */}
         <div
           onClick={() => onNavigateTab('parts')}
-          className="bg-white p-5 rounded-2xl border border-red-200 shadow-xs hover:shadow-md transition-all cursor-pointer flex items-center justify-between group bg-red-50/20"
+          className="relative overflow-hidden bg-rose-50/50 p-5 rounded-2xl border-2 border-red-300 shadow-xs hover:shadow-md hover:border-red-500 transition-all cursor-pointer flex items-center justify-between group"
         >
-          <div>
+          <HollyCornerSvg className="pointer-events-none absolute -top-2 -right-2 w-10 h-10 opacity-40" />
+          <div className="relative z-10">
             <p className="text-red-800 text-xs font-bold uppercase tracking-wider">ĐÃ HẾT HÀNG</p>
-            <p className="text-2xl font-black text-red-600 mt-1">{outOfStockParts.length}</p>
+            <p className="text-2xl font-black text-red-600 mt-1 tabular-nums">{outOfStockParts.length}</p>
           </div>
-          <div className="w-12 h-12 bg-red-100 text-red-600 rounded-xl flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
+          <div className="relative z-10 w-12 h-12 bg-gradient-to-br from-red-700 to-red-900 text-white rounded-xl flex items-center justify-center shrink-0 shadow-sm group-hover:scale-110 transition-transform">
             <XCircle className="w-6 h-6" />
           </div>
         </div>
       </div>
 
-      {/* REPLACED SECTIONS (IMAGE 3 & 4 DELETED) -> INSERT PRODUCTIVITY REPORT (IMAGE 5 & 6) */}
+      {/* PRODUCTIVITY REPORT */}
       <ProductivityReport
         parts={parts}
         lastSyncTime={lastSyncTime}

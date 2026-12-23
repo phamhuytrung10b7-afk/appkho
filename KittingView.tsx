@@ -10,6 +10,7 @@ import { InlineQrScanner } from './InlineQrScanner';
 import { SmoothCameraScanner } from './SmoothCameraScanner';
 import { findLocationMatch } from './StockInView';
 import { normalizeLocationStr } from './StockOutScanModal';
+import { ChristmasLightsGarland, ChristmasTreeSvg } from './ChristmasDecor';
 import {
   Scissors,
   CheckCircle2,
@@ -1691,19 +1692,25 @@ export const KittingView: React.FC<KittingViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Top Banner */}
-      <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-purple-950 text-white rounded-3xl p-6 shadow-xl relative overflow-hidden">
-        <div className="absolute top-0 right-0 -mt-8 -mr-8 w-48 h-48 bg-white/10 rounded-full blur-2xl pointer-events-none" />
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+      {/* Top Banner - Christmas Edition */}
+      <div className="bg-gradient-to-r from-emerald-900 via-emerald-800 to-red-900 text-white rounded-3xl shadow-xl relative overflow-hidden border-2 border-amber-300/40">
+        <ChristmasLightsGarland className="opacity-95" />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-4 -bottom-5 opacity-15"
+        >
+          <ChristmasTreeSvg className="w-36 h-36" />
+        </div>
+        <div className="px-6 pb-6 pt-1 relative z-10 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="inline-flex items-center space-x-2 bg-blue-500/30 border border-blue-300/30 text-blue-200 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">
+            <div className="inline-flex items-center space-x-2 bg-amber-400/20 border border-amber-300/35 text-amber-200 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">
               <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-              <span>SMART KITTING & CONTAINER TAG SYSTEM</span>
+              <span>SMART KITTING &amp; MERRY CHRISTMAS</span>
             </div>
             <h1 className="text-xl sm:text-2xl font-black text-white flex items-center space-x-2">
-              <span>Bóc Tách Kitting Thông Minh & Quản Lý Thẻ Thùng</span>
+              <span>Bóc Tách Kitting Thông Minh &amp; Quản Lý Thẻ Thùng</span>
             </h1>
-            <p className="text-blue-200 text-xs sm:text-sm max-w-2xl">
+            <p className="text-emerald-100 text-xs sm:text-sm max-w-2xl">
               Quét Mã QR Thẻ Thùng ➜ Tự động điền linh kiện ➜ Kiểm tra số lượng Danh Sách Chờ ➜ Đẩy lên Kệ OUTBUFFER.
             </p>
           </div>

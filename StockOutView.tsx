@@ -10,6 +10,7 @@ import { StockOutScanModal } from './StockOutScanModal';
 import { ExcelStockOutFifoModal } from './ExcelStockOutFifoModal';
 import { downloadSampleStockOutExcel } from './excelStockInOutParser';
 import { printHtml } from './printHelper';
+import { HollyCornerSvg } from './ChristmasDecor';
 
 interface StockOutViewProps {
   parts: Part[];
@@ -578,9 +579,10 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
   return (
     <div className="p-6 max-w-4xl mx-auto space-y-6">
       {/* Title */}
-      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center space-x-3">
-          <div className="p-3 bg-blue-100 text-blue-700 rounded-xl">
+      <div className="relative overflow-hidden bg-gradient-to-r from-white via-rose-50/40 to-emerald-50/40 p-6 rounded-2xl border-2 border-red-200/80 shadow-xs flex flex-wrap items-center justify-between gap-4">
+        <HollyCornerSvg className="pointer-events-none absolute -top-2 -right-2 w-10 h-10 opacity-35" />
+        <div className="flex items-center space-x-3 relative z-10">
+          <div className="p-3 bg-gradient-to-br from-red-600 to-rose-800 text-amber-200 rounded-xl shadow-xs">
             <ArrowUpRight className="w-6 h-6" />
           </div>
           <div>
@@ -595,7 +597,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
             setExcelOutFile(null);
             setIsExcelOutModalOpen(true);
           }}
-          className="flex items-center space-x-2 px-4 py-2.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-700 hover:to-indigo-800 text-white rounded-xl text-xs font-black shadow-md transition-all cursor-pointer active:scale-95"
+          className="relative z-10 flex items-center space-x-2 px-4 py-2.5 bg-gradient-to-r from-red-700 via-rose-700 to-emerald-700 hover:from-red-800 hover:to-emerald-800 text-white rounded-xl text-xs font-black shadow-md border border-amber-300/40 transition-all cursor-pointer active:scale-95 whitespace-nowrap"
         >
           <FileSpreadsheet className="w-4 h-4 text-amber-300" />
           <span>Xuất Kho Bằng File Excel (FIFO)</span>
