@@ -10,7 +10,7 @@ import { InlineQrScanner } from './InlineQrScanner';
 import { SmoothCameraScanner } from './SmoothCameraScanner';
 import { findLocationMatch } from './StockInView';
 import { normalizeLocationStr } from './StockOutScanModal';
-import { ChristmasLightsGarland, ChristmasTreeSvg } from './ChristmasDecor';
+import { TetLanternGarland, TetLanternSvg, TetGoatMascotImg, TetFirecrackersImg } from './TetDecor';
 import {
   Scissors,
   CheckCircle2,
@@ -1692,27 +1692,33 @@ export const KittingView: React.FC<KittingViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Top Banner - Christmas Edition */}
-      <div className="bg-gradient-to-r from-emerald-900 via-emerald-800 to-red-900 text-white rounded-3xl shadow-xl relative overflow-hidden border-2 border-amber-300/40">
-        <ChristmasLightsGarland className="opacity-95" />
+      {/* Top Banner - Tết Đinh Mùi 2027 Edition */}
+      <div className="bg-gradient-to-r from-red-900 via-red-800 to-amber-800 text-white rounded-3xl shadow-xl relative overflow-hidden border-2 border-amber-300/60">
+        <TetLanternGarland className="opacity-95" />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -right-4 -bottom-5 opacity-15"
+          className="pointer-events-none absolute -right-4 -bottom-4 opacity-15"
         >
-          <ChristmasTreeSvg className="w-36 h-36" />
+          <TetLanternSvg className="w-36 h-36" />
         </div>
         <div className="px-6 pb-6 pt-1 relative z-10 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="inline-flex items-center space-x-2 bg-amber-400/20 border border-amber-300/35 text-amber-200 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">
-              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-              <span>SMART KITTING &amp; MERRY CHRISTMAS</span>
+          <div className="flex items-center gap-3.5">
+            <div className="hidden sm:flex items-center gap-1 rounded-2xl bg-white/15 border border-amber-200/50 px-2 py-1 shrink-0">
+              <TetGoatMascotImg className="w-12 h-12" />
+              <TetFirecrackersImg className="w-8 h-10" />
             </div>
-            <h1 className="text-xl sm:text-2xl font-black text-white flex items-center space-x-2">
-              <span>Bóc Tách Kitting Thông Minh &amp; Quản Lý Thẻ Thùng</span>
-            </h1>
-            <p className="text-emerald-100 text-xs sm:text-sm max-w-2xl">
-              Quét Mã QR Thẻ Thùng ➜ Tự động điền linh kiện ➜ Kiểm tra số lượng Danh Sách Chờ ➜ Đẩy lên Kệ OUTBUFFER.
-            </p>
+            <div className="space-y-1">
+              <div className="inline-flex items-center space-x-2 bg-amber-300/20 border border-amber-200/50 text-amber-100 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">
+                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                <span>SMART KITTING &amp; TẾT ĐINH MÙI 2027</span>
+              </div>
+              <h1 className="text-xl sm:text-2xl font-black text-white flex items-center space-x-2">
+                <span>Bóc Tách Kitting Thông Minh &amp; Quản Lý Thẻ Thùng</span>
+              </h1>
+              <p className="text-amber-100 text-xs sm:text-sm max-w-2xl">
+                Quét Mã QR Thẻ Thùng ➜ Tự động điền linh kiện ➜ Kiểm tra số lượng Danh Sách Chờ ➜ Đẩy lên Kệ OUTBUFFER.
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

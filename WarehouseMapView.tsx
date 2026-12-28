@@ -1,7 +1,7 @@
 import React, { useState, useRef, useMemo, useCallback, useEffect } from 'react';
 import { Part, AppSettings, WarehouseLocation } from './types';
 import { storageService, normalizeShelfKey, getShelfKeyVariants, cleanWarehousePrefix, isRealShelfLocation } from './storage';
-import { ChristmasLightsGarland } from './ChristmasDecor';
+import { TetLanternGarland } from './TetDecor';
 import {
   MapPin,
   Plus,
@@ -612,17 +612,17 @@ export const WarehouseMapView: React.FC<WarehouseMapViewProps> = ({
         className="hidden"
       />
 
-      {/* Header Banner - Christmas Edition */}
-      <div className="bg-gradient-to-r from-red-900 via-rose-800 to-emerald-900 text-white rounded-2xl shadow-md border-2 border-amber-300/40 relative overflow-hidden">
-        <ChristmasLightsGarland className="opacity-90" />
+      {/* Header Banner - Tết Đinh Mùi 2027 Edition */}
+      <div className="bg-gradient-to-r from-red-900 via-red-800 to-amber-800 text-white rounded-2xl shadow-md border-2 border-amber-300/60 relative overflow-hidden">
+        <TetLanternGarland className="opacity-95" />
         <div className="px-5 pb-5 pt-1 sm:px-6 flex flex-wrap items-center justify-between gap-4 relative z-10">
           <div className="flex items-center space-x-4">
-            <div className="w-12 h-12 bg-white/15 border border-amber-200/40 rounded-2xl flex items-center justify-center shrink-0">
+            <div className="w-12 h-12 bg-white/15 border border-amber-200/45 rounded-2xl flex items-center justify-center shrink-0">
               <MapPin className="w-6 h-6 text-amber-200" />
             </div>
             <div>
               <h2 className="text-xl font-black tracking-tight">SƠ ĐỒ VỊ TRÍ KHO HÀNG</h2>
-              <p className="text-xs text-rose-100 mt-0.5">
+              <p className="text-xs text-amber-100 mt-0.5">
                 Quản lý danh sách kệ, khoang lưu trữ &amp; in tem QR Code (35x22mm) quét vị trí tự động
               </p>
             </div>

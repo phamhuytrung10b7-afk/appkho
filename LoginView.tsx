@@ -15,7 +15,13 @@ import {
   BellRing,
   Package,
 } from 'lucide-react';
-import { ChristmasSnowfall, ChristmasTreeSvg, ChristmasLightsGarland } from './ChristmasDecor';
+import {
+  TetBlossomFall,
+  TetLanternGarland,
+  TetGoatMascotImg,
+  TetFirecrackersImg,
+  TetHoaDaoLanternImg,
+} from './TetDecor';
 
 interface LoginViewProps {
   onLoginSuccess: (user: UserAccount) => void;
@@ -55,29 +61,36 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, warehouseN
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-emerald-950 via-slate-900 to-red-950 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 text-slate-100 relative overflow-hidden">
-      <ChristmasSnowfall />
-      <div className="max-w-md mx-auto w-full space-y-7 relative z-10">
+    <div className="min-h-screen bg-gradient-to-br from-red-950 via-rose-900 to-amber-950 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 text-slate-100 relative overflow-hidden">
+      <TetBlossomFall />
+      <div className="pointer-events-none absolute top-0 left-0 opacity-30 hidden sm:block">
+        <TetHoaDaoLanternImg className="w-64 h-36 rounded-br-3xl" />
+      </div>
+      <div className="max-w-md mx-auto w-full space-y-6 relative z-10">
         {/* Brand Header */}
-        <div className="text-center space-y-3">
-          <div className="inline-flex items-center justify-center w-18 h-18 bg-white/10 text-white rounded-2xl shadow-xl ring-4 ring-amber-400/25 mb-1 border border-amber-300/30">
-            <ChristmasTreeSvg className="w-12 h-12" />
+        <div className="text-center space-y-2.5">
+          <div className="flex items-center justify-center gap-3">
+            <TetFirecrackersImg className="w-12 h-14 -rotate-6" />
+            <div className="inline-flex items-center justify-center w-22 h-22 bg-gradient-to-br from-amber-100 to-yellow-50 rounded-3xl shadow-2xl ring-4 ring-amber-400/45 border-2 border-amber-300 overflow-hidden">
+              <TetGoatMascotImg className="w-20 h-20" />
+            </div>
+            <TetFirecrackersImg className="w-12 h-14 rotate-6" />
           </div>
-          <p className="text-xs font-extrabold uppercase tracking-widest text-amber-300">
-            Merry Christmas & Happy Holidays
+          <p className="text-xs font-black uppercase tracking-widest text-amber-300">
+            Chúc Mừng Năm Mới · Tết Đinh Mùi 2027
           </p>
           <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white uppercase">
             {warehouseName || 'HỆ THỐNG KHO LINH KIỆN TRUNG TÂM'}
           </h1>
-          <p className="text-sm text-slate-300 max-w-lg mx-auto font-medium">
-            Đăng nhập tài khoản để làm việc theo phân công nhiệm vụ
+          <p className="text-sm text-rose-100/90 max-w-lg mx-auto font-medium">
+            Xuân An Khang Thịnh Vượng — Đăng nhập để làm việc theo phân công
           </p>
         </div>
 
         {/* Form Box */}
-        <div className="bg-white text-slate-900 rounded-3xl shadow-2xl border-2 border-red-200/60 overflow-hidden">
-          <div className="bg-gradient-to-r from-red-800 to-emerald-900 px-6 pt-2 pb-1">
-            <ChristmasLightsGarland />
+        <div className="bg-white text-slate-900 rounded-3xl shadow-2xl border-2 border-amber-300/80 overflow-hidden">
+          <div className="bg-gradient-to-r from-red-800 via-red-700 to-amber-700 px-6 pt-2 pb-1">
+            <TetLanternGarland />
           </div>
           <div className="p-6 sm:p-8 space-y-6">
           <div className="border-b border-slate-100 pb-4">
@@ -142,7 +155,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, warehouseN
             <button
               type="submit"
               disabled={isLoading}
-              className="w-full py-3.5 bg-gradient-to-r from-red-700 to-emerald-800 hover:from-red-800 hover:to-emerald-900 text-white font-extrabold rounded-xl text-sm tracking-wide shadow-md transition-all cursor-pointer flex items-center justify-center space-x-2 mt-2"
+              className="w-full py-3.5 bg-gradient-to-r from-red-700 via-red-600 to-amber-600 hover:from-red-800 hover:to-amber-700 text-white font-extrabold rounded-xl text-sm tracking-wide shadow-md border border-amber-300/50 transition-all cursor-pointer flex items-center justify-center space-x-2 mt-2"
             >
               {isLoading ? (
                 <span>Đang xác thực...</span>

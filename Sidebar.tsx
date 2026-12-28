@@ -23,7 +23,7 @@ import {
   User,
   RefreshCw,
 } from 'lucide-react';
-import { ChristmasTreeSvg, HollyCornerSvg } from './ChristmasDecor';
+import { TetGoatMascotImg, TetApricotCornerSvg } from './TetDecor';
 
 interface SidebarProps {
   currentTab: ViewTab;
@@ -144,16 +144,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const navContent = (
     <div className="flex flex-col h-full bg-white text-slate-800">
-      {/* Brand Header - Merry Christmas */}
-      <div className="p-4 sm:p-5 border-b border-red-900/20 bg-gradient-to-r from-red-800 via-rose-800 to-emerald-900 text-white flex items-center justify-between relative overflow-hidden">
-        <HollyCornerSvg className="w-12 h-12 absolute -right-2 -bottom-2 opacity-30 pointer-events-none" />
+      {/* Brand Header - Tết Đinh Mùi 2027 */}
+      <div className="p-4 sm:p-5 border-b-2 border-amber-300/60 bg-gradient-to-r from-red-800 via-red-700 to-amber-700 text-white flex items-center justify-between relative overflow-hidden">
+        <TetApricotCornerSvg className="w-12 h-12 absolute -right-1 -top-1 opacity-75 pointer-events-none" />
         <div className="flex items-center space-x-3 relative z-10">
-          <div className="w-10 h-10 bg-white/15 border border-amber-300/40 text-white rounded-xl shadow-md flex items-center justify-center shrink-0">
-            <ChristmasTreeSvg className="w-7 h-7" />
+          <div className="w-11 h-11 bg-gradient-to-br from-amber-100 to-yellow-50 border-2 border-amber-300/80 rounded-xl shadow-md flex items-center justify-center shrink-0 overflow-hidden">
+            <TetGoatMascotImg className="w-10 h-10" />
           </div>
           <div>
-            <h1 className="font-bold text-base sm:text-lg text-white tracking-tight leading-tight">KHO LINH KIỆN</h1>
-            <p className="text-[11px] text-amber-200 font-semibold">Merry Christmas · Thẻ Kho</p>
+            <h1 className="font-black text-base sm:text-lg text-white tracking-tight leading-tight">KHO LINH KIỆN</h1>
+            <p className="text-[11px] text-amber-200 font-bold">Tết Đinh Mùi 2027 · Thẻ Kho</p>
           </div>
         </div>
 
@@ -169,8 +169,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Navigation Links */}
-      <nav className="flex-1 p-3 space-y-1 overflow-y-auto bg-gradient-to-b from-white via-rose-50/15 to-emerald-50/20">
-        <div className="px-3 py-1.5 text-[11px] font-bold text-emerald-800/70 uppercase tracking-wider">
+      <nav className="flex-1 p-3 space-y-1 overflow-y-auto bg-gradient-to-b from-white via-amber-50/20 to-rose-50/25">
+        <div className="px-3 py-1.5 text-[11px] font-bold text-red-800/75 uppercase tracking-wider">
           Chức năng được cấp quyền ({menuItems.length})
         </div>
         {menuItems.map((item) => {
@@ -180,7 +180,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           return (
             <React.Fragment key={item.id}>
               {item.section && (
-                <div className="px-3 pt-3 pb-1 text-[11px] font-extrabold text-red-800/70 uppercase tracking-wider">
+                <div className="px-3 pt-3 pb-1 text-[11px] font-extrabold text-red-800/75 uppercase tracking-wider">
                   {item.section}
                 </div>
               )}
@@ -188,10 +188,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={() => handleSelect(item.id)}
                 className={`w-full flex items-center justify-between px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors duration-150 group cursor-pointer ${
                   isActive
-                    ? 'bg-gradient-to-r from-red-50 to-emerald-50/80 text-red-800 shadow-xs border border-red-200/80'
+                    ? 'bg-gradient-to-r from-red-50 via-amber-50/85 to-yellow-50/70 text-red-800 shadow-xs border border-amber-300/80'
                     : isFeaturedAndon
-                    ? 'text-slate-700 hover:bg-red-50/60 hover:text-red-800 border border-transparent hover:border-red-100'
-                    : 'text-slate-600 hover:bg-emerald-50/50 hover:text-emerald-900'
+                    ? 'text-slate-700 hover:bg-red-50/70 hover:text-red-800 border border-transparent hover:border-amber-200'
+                    : 'text-slate-600 hover:bg-amber-50/60 hover:text-red-900'
                 }`}
               >
                 <div className="flex items-center space-x-3">
@@ -200,8 +200,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       isActive
                         ? 'scale-105 text-red-700'
                         : isFeaturedAndon
-                        ? 'text-red-600/80 group-hover:text-red-700'
-                        : 'text-slate-400 group-hover:text-emerald-700'
+                        ? 'text-red-600/85 group-hover:text-red-700'
+                        : 'text-slate-400 group-hover:text-red-700'
                     }`}
                   />
                   <span className="text-left leading-snug">{item.label}</span>

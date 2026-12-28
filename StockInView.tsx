@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Part, AppSettings, WarehouseLocation } from './types';
 import { storageService } from './storage';
-import { HollyCornerSvg } from './ChristmasDecor';
+import { TetApricotCornerSvg } from './TetDecor';
 import {
   ArrowDownLeft,
   CheckCircle2,
@@ -819,8 +819,8 @@ export const StockInView: React.FC<StockInViewProps> = ({ parts, settings, onSuc
   return (
     <div className="p-6 max-w-4xl mx-auto space-y-6">
       {/* Title & Header Action Buttons */}
-      <div className="relative overflow-hidden bg-gradient-to-r from-white via-emerald-50/40 to-rose-50/35 p-6 rounded-2xl border-2 border-emerald-200/80 shadow-xs flex flex-wrap items-center justify-between gap-4">
-        <HollyCornerSvg className="pointer-events-none absolute -top-2 -right-2 w-10 h-10 opacity-35" />
+      <div className="relative overflow-hidden bg-gradient-to-r from-white via-amber-50/45 to-rose-50/35 p-6 rounded-2xl border-2 border-red-200/80 shadow-xs flex flex-wrap items-center justify-between gap-4">
+        <TetApricotCornerSvg className="pointer-events-none absolute -top-2 -right-2 w-11 h-11 opacity-45" />
         <div className="flex items-center space-x-3 relative z-10">
           <div className="p-3 bg-gradient-to-br from-emerald-600 to-emerald-800 text-amber-200 rounded-xl shadow-xs">
             <ArrowDownLeft className="w-6 h-6" />

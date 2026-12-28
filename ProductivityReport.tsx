@@ -17,7 +17,7 @@ import { Part } from './types';
 import { ProductivityExportModal } from './ProductivityExportModal';
 import { storageService } from './storage';
 import { exportProductivityExcel, ProductivityExportItem } from './exportProductivityExcel';
-import { ChristmasLightsGarland, HollyCornerSvg } from './ChristmasDecor';
+import { TetLanternGarland, TetApricotCornerSvg, TetFirecrackersImg } from './TetDecor';
 
 export interface HourlyReportItem {
   id: string;
@@ -549,10 +549,10 @@ export const ProductivityReport: React.FC<ProductivityReportProps> = ({
       )}
 
       {/* Top Action Bar for Exports & Cloud Sync */}
-      <div className="relative overflow-hidden bg-gradient-to-r from-white via-rose-50/35 to-emerald-50/45 p-4 rounded-2xl border-2 border-red-200/80 shadow-xs flex flex-wrap items-center justify-between gap-3">
-        <HollyCornerSvg className="pointer-events-none absolute -top-2 -right-2 w-10 h-10 opacity-30" />
+      <div className="relative overflow-hidden bg-gradient-to-r from-white via-amber-50/45 to-rose-50/40 p-4 rounded-2xl border-2 border-red-200/80 shadow-xs flex flex-wrap items-center justify-between gap-3">
+        <TetApricotCornerSvg className="pointer-events-none absolute -top-2 -right-2 w-11 h-11 opacity-40" />
         <div className="flex items-center space-x-3 relative z-10">
-          <div className="p-2.5 bg-gradient-to-br from-red-700 to-rose-800 text-amber-200 rounded-xl shadow-xs">
+          <div className="p-2.5 bg-gradient-to-br from-red-700 to-amber-700 text-amber-200 rounded-xl shadow-xs">
             <BarChart2 className="w-5 h-5" />
           </div>
           <div>
@@ -731,17 +731,18 @@ export const ProductivityReport: React.FC<ProductivityReportProps> = ({
         </div>
       </div>
 
-      {/* SECTION 2: BÁO CÁO HẰNG NGÀY & FORM DỮ LIỆU CÓ KHUNG VIỀN ĐẦY ĐỦ (IMAGE 6) */}
+      {/* SECTION 2: BÁO CÁO HẰNG NGÀY & FORM DỮ LIỆU CÓ KHUNG VIỀN ĐẦY ĐỦ */}
       <div className="bg-white p-6 rounded-2xl border-2 border-red-200/70 shadow-xs space-y-4">
-        {/* Top Header Banner with festive Noel pine & crimson trim */}
-        <div className="relative overflow-hidden bg-gradient-to-r from-emerald-900 via-emerald-800 to-red-900 text-white rounded-xl shadow-md border border-amber-300/35">
-          <ChristmasLightsGarland className="opacity-90" />
+        {/* Top Header Banner with festive Tet Dinh Mui 2027 crimson & gold trim */}
+        <div className="relative overflow-hidden bg-gradient-to-r from-red-900 via-red-800 to-amber-800 text-white rounded-xl shadow-md border border-amber-300/45">
+          <TetLanternGarland className="opacity-95" />
           <div className="px-4 pb-4 pt-1 flex flex-col md:flex-row items-center justify-between gap-4 relative z-10">
             <div className="flex items-center space-x-3">
-              <Table className="w-6 h-6 text-amber-300" />
+              <TetFirecrackersImg className="w-8 h-10 shrink-0" />
+              <Table className="w-6 h-6 text-amber-300 shrink-0" />
               <div>
                 <h3 className="font-black text-lg tracking-tight">Báo Cáo Hằng Ngày</h3>
-                <p className="text-xs text-emerald-100">
+                <p className="text-xs text-amber-100">
                   Cột KHSX mặc định để trắng. Điền số lượng và bấm nút "Lưu KHSX & Đồng bộ" để đồng bộ Supabase Cloud.
                 </p>
               </div>

@@ -4,7 +4,7 @@ import { BufferLocationMap, BufferPartItem, WarehouseLocation, Part } from './ty
 import { storageService } from './storage';
 import { LocationQrPrintModal } from './LocationQrPrintModal';
 import { smartFuzzySearch } from './fuzzySearch';
-import { ChristmasLightsGarland, ChristmasTreeSvg } from './ChristmasDecor';
+import { TetLanternGarland, TetLanternSvg, TetFirecrackersImg } from './TetDecor';
 import {
   LayoutGrid,
   QrCode,
@@ -544,27 +544,30 @@ export const BufferMapView: React.FC<BufferMapViewProps> = ({ buffers, onRefresh
 
   return (
     <div className="space-y-6">
-      {/* Top Banner - Christmas Edition */}
-      <div className="bg-gradient-to-r from-emerald-900 via-emerald-800 to-red-900 text-white rounded-3xl shadow-xl relative overflow-hidden border-2 border-amber-300/40">
-        <ChristmasLightsGarland className="opacity-95" />
+      {/* Top Banner - Tết Đinh Mùi 2027 Edition */}
+      <div className="bg-gradient-to-r from-red-900 via-red-800 to-amber-800 text-white rounded-3xl shadow-xl relative overflow-hidden border-2 border-amber-300/60">
+        <TetLanternGarland className="opacity-95" />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -right-4 -bottom-5 opacity-15"
+          className="pointer-events-none absolute -right-4 -bottom-4 opacity-15"
         >
-          <ChristmasTreeSvg className="w-36 h-36" />
+          <TetLanternSvg className="w-36 h-36" />
         </div>
         <div className="px-6 pb-6 pt-1 relative z-10 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="inline-flex items-center space-x-2 bg-amber-400/20 border border-amber-300/35 text-amber-200 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">
-              <LayoutGrid className="w-3.5 h-3.5 text-amber-300" />
-              <span>OUTBUFFER LIVE MATRIX • NOEL</span>
+          <div className="flex items-center gap-3.5">
+            <TetFirecrackersImg className="w-10 h-12 shrink-0 hidden sm:block" />
+            <div className="space-y-1">
+              <div className="inline-flex items-center space-x-2 bg-amber-300/20 border border-amber-200/50 text-amber-100 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">
+                <LayoutGrid className="w-3.5 h-3.5 text-amber-300" />
+                <span>OUTBUFFER LIVE MATRIX • TẾT 2027</span>
+              </div>
+              <h1 className="text-xl sm:text-2xl font-black text-white">
+                Sơ Đồ Trực Quan Kệ OUTBUFFER
+              </h1>
+              <p className="text-amber-100 text-xs sm:text-sm max-w-2xl">
+                Ma trận giám sát thời gian thực các ô kệ lưu giữ linh kiện theo Model sản xuất. Bấm trực tiếp vào từng kệ để xem danh sách chi tiết các linh kiện đang lưu trữ trên kệ.
+              </p>
             </div>
-            <h1 className="text-xl sm:text-2xl font-black text-white">
-              Sơ Đồ Trực Quan Kệ OUTBUFFER
-            </h1>
-            <p className="text-emerald-100 text-xs sm:text-sm max-w-2xl">
-              Ma trận giám sát thời gian thực các ô kệ lưu giữ linh kiện theo Model sản xuất. Bấm trực tiếp vào từng kệ để xem danh sách chi tiết các linh kiện đang lưu trữ trên kệ.
-            </p>
           </div>
 
           {/* Action Buttons */}

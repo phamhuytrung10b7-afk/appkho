@@ -2,7 +2,12 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Part, Transaction, AppSettings, ViewTab, KittingQueueItem, BufferLocationMap, MaterialCallRequest, UserAccount } from './types';
 import { storageService } from './storage';
 import { Menu, Boxes, LogOut, AlertTriangle, RefreshCw, CheckCircle2 } from 'lucide-react';
-import { ChristmasSnowfall, ChristmasTreeSvg, HollyCornerSvg } from './ChristmasDecor';
+import {
+  TetBlossomFall,
+  TetGoatMascotImg,
+  TetFirecrackersImg,
+  TetApricotCornerSvg,
+} from './TetDecor';
 
 import { Sidebar } from './Sidebar';
 import { ElectronicBinCardModal } from './ElectronicBinCardModal';
@@ -290,15 +295,18 @@ export default function App() {
 
   if (isLoadingCloud) {
     return (
-      <div className="flex flex-col items-center justify-center h-screen bg-gradient-to-br from-emerald-950 via-slate-900 to-red-950 text-white p-6 space-y-5 relative overflow-hidden">
-        <ChristmasSnowfall />
+      <div className="flex flex-col items-center justify-center h-screen bg-gradient-to-br from-red-950 via-rose-900 to-amber-950 text-white p-6 space-y-5 relative overflow-hidden">
+        <TetBlossomFall />
         <div className="relative flex items-center justify-center z-10">
-          <div className="w-18 h-18 border-4 border-amber-400/30 border-t-red-500 border-r-emerald-500 rounded-full animate-spin"></div>
-          <ChristmasTreeSvg className="w-8 h-8 absolute" />
+          <div className="w-20 h-20 border-4 border-amber-400/30 border-t-amber-300 border-r-red-500 rounded-full animate-spin"></div>
+          <TetGoatMascotImg className="w-12 h-12 absolute" />
         </div>
         <div className="text-center space-y-1.5 max-w-sm z-10">
+          <p className="text-[11px] font-black uppercase tracking-widest text-amber-300">
+            Chúc Mừng Năm Mới · Đinh Mùi 2027
+          </p>
           <h2 className="text-base font-extrabold text-amber-100 tracking-tight">Đang tải dữ liệu từ Supabase Cloud...</h2>
-          <p className="text-xs text-slate-300 leading-relaxed">
+          <p className="text-xs text-rose-100/80 leading-relaxed">
             Hệ thống đang đồng bộ kho hàng và lịch sử giao dịch trực tiếp từ máy chủ...
           </p>
         </div>
@@ -311,8 +319,8 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-screen bg-gradient-to-b from-slate-50 via-rose-50/15 to-emerald-50/25 font-sans text-slate-800 antialiased overflow-hidden relative">
-      <ChristmasSnowfall />
+    <div className="flex h-screen bg-gradient-to-b from-amber-50/35 via-rose-50/20 to-yellow-50/25 font-sans text-slate-800 antialiased overflow-hidden relative">
+      <TetBlossomFall />
       {/* Left Navigation Sidebar (Desktop + Mobile Drawer) */}
       <Sidebar
         currentTab={currentTab}
@@ -335,7 +343,7 @@ export default function App() {
       {/* Main Right Workspace */}
       <div className="flex-1 flex flex-col min-w-0 h-screen overflow-y-auto">
         {/* Mobile Header Bar (Visible on mobile, hidden on desktop) */}
-        <div className="md:hidden shrink-0 bg-white/95 backdrop-blur-sm border-b-2 border-red-200/80 px-3 sm:px-4 py-2.5 flex items-center justify-between sticky top-0 z-30 shadow-xs">
+        <div className="md:hidden shrink-0 bg-white/95 backdrop-blur-sm border-b-2 border-amber-300/70 px-3 sm:px-4 py-2.5 flex items-center justify-between sticky top-0 z-30 shadow-xs">
           <div className="flex items-center space-x-2 sm:space-x-2.5 min-w-0">
             <button
               onClick={() => setIsMobileMenuOpen(true)}
@@ -345,8 +353,8 @@ export default function App() {
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex items-center space-x-1.5 min-w-0">
-              <div className="w-7 h-7 bg-gradient-to-br from-red-700 to-emerald-800 text-white rounded-lg flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
-                <ChristmasTreeSvg className="w-5 h-5" />
+              <div className="w-8 h-8 bg-gradient-to-br from-red-700 to-amber-600 text-white rounded-lg flex items-center justify-center shrink-0 shadow-xs border border-amber-300/60 overflow-hidden">
+                <TetGoatMascotImg className="w-7 h-7" />
               </div>
               <span className="font-extrabold text-slate-900 text-xs sm:text-sm tracking-tight truncate max-w-[130px] xs:max-w-[170px]">
                 {settings.warehouseName || 'KHO LINH KIỆN'}
@@ -383,10 +391,10 @@ export default function App() {
         </div>
 
         {/* Desktop Top Header Bar (Hidden on Mobile) */}
-        <div className="hidden md:flex shrink-0 bg-white/95 backdrop-blur-sm border-b-2 border-red-200/80 px-6 py-3 items-center justify-between sticky top-0 z-30 shadow-xs">
+        <div className="hidden md:flex shrink-0 bg-white/95 backdrop-blur-sm border-b-2 border-amber-300/75 px-6 py-3 items-center justify-between sticky top-0 z-30 shadow-xs">
           <div className="flex items-center space-x-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-red-50 to-emerald-50 border border-red-200/80 flex items-center justify-center shrink-0">
-              <ChristmasTreeSvg className="w-6 h-6" />
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-red-50 via-amber-50 to-yellow-100 border border-amber-300 flex items-center justify-center shrink-0 shadow-2xs">
+              <TetGoatMascotImg className="w-8 h-8" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center space-x-2">
@@ -394,8 +402,8 @@ export default function App() {
                   {tabTitles[currentTab]?.title || settings.warehouseName || 'KHO LINH KIỆN'}
                 </h2>
                 <span className="text-slate-300" aria-hidden="true">·</span>
-                <span className="text-[11px] font-bold text-red-700 whitespace-nowrap shrink-0">
-                  Merry Christmas
+                <span className="text-[11px] font-black text-red-700 bg-amber-100/80 border border-amber-300/70 px-2 py-0.5 rounded-md whitespace-nowrap shrink-0">
+                  Tết Đinh Mùi 2027
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 font-medium truncate">
@@ -435,7 +443,8 @@ export default function App() {
               <span>{isSyncingCloud ? 'Đang đồng bộ...' : 'Làm mới / Đồng bộ Supabase'}</span>
             </button>
 
-            <HollyCornerSvg className="w-7 h-7 opacity-85 hidden xl:block shrink-0 pointer-events-none" />
+            <TetFirecrackersImg className="w-7 h-8 hidden xl:block shrink-0" />
+            <TetApricotCornerSvg className="w-7 h-7 opacity-90 hidden xl:block shrink-0 pointer-events-none" />
           </div>
         </div>
 

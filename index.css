@@ -36,50 +36,51 @@ video {
   height: 100% !important;
 }
 
-/* Lightweight GPU-only Christmas Snowfall & Twinkle animations (Zero JS timers, Zero network/cache) */
-@keyframes christmasSnowFall {
+/* Lightweight GPU-only Tet 2027 Blossom Petal & Lantern animations (Zero JS timers, Zero network/cache) */
+@keyframes tetPetalFall {
   0% {
     transform: translate3d(0, -8vh, 0) rotate(0deg);
     opacity: 0;
   }
   12% {
-    opacity: 0.72;
+    opacity: 0.85;
   }
   85% {
-    opacity: 0.65;
+    opacity: 0.78;
   }
   100% {
-    transform: translate3d(18px, 105vh, 0) rotate(180deg);
+    transform: translate3d(24px, 105vh, 0) rotate(220deg);
     opacity: 0;
   }
 }
 
-@keyframes christmasLightTwinkle {
+@keyframes tetLanternGlow {
   0%, 100% {
-    opacity: 0.55;
-    transform: scale(0.95);
+    opacity: 0.75;
+    transform: scale(0.96);
   }
   50% {
     opacity: 1;
-    transform: scale(1.1);
+    transform: scale(1.06);
   }
 }
 
-.christmas-snowflake {
+.tet-petal {
   position: absolute;
   top: -6vh;
   will-change: transform, opacity;
-  animation: christmasSnowFall linear infinite;
+  animation: tetPetalFall linear infinite;
 }
 
-.christmas-twinkle {
+.tet-lantern-glow {
   will-change: transform, opacity;
-  animation: christmasLightTwinkle 2.6s ease-in-out infinite;
+  animation: tetLanternGlow 2.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .christmas-snowflake,
-  .christmas-twinkle {
+  .tet-petal,
+  .tet-lantern-glow {
     animation: none !important;
   }
 }
+
