@@ -1,8 +1,8 @@
 import React from 'react';
-import goat2027Img from './assets/tet2027/goat_2027.png';
-import firecrackersTetImg from './assets/tet2027/firecrackers_tet.png';
-import xuanAnKhangImg from './assets/tet2027/xuan_an_khang.png';
-import hoaDaoLanternImg from './assets/tet2027/hoa_dao_lantern.png';
+import goat2027Img from './goat_2027.png';
+import firecrackersTetImg from './firecrackers_tet.png';
+import xuanAnKhangImg from './xuan_an_khang.png';
+import hoaDaoLanternImg from './hoa_dao_lantern.png';
 
 const BLOSSOM_PETALS = [
   { left: '5%', size: 13, duration: '15s', delay: '0s', opacity: 0.55, isApricot: true },
