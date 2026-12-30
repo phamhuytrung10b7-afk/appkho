@@ -184,6 +184,52 @@ export const CACHE_TS_PREFIX = '_thekho_cache_ts_';
 
 import { compressStorageValue, decompressStorageValue } from './storageCompression';
 
+// In-memory KV fallback so QuotaExceededError on localStorage never causes Cloud data to vanish during a session
+const memoryKvStore = new Map<string, { data: any; timestamp: string }>();
+
+function safeWriteLocalItem(key: string, value: string): boolean {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch (err: any) {
+    if (err?.name === 'QuotaExceededError' || err?.code === 22 || err?.code === 1014) {
+      // Evict disposable/expired caches first and retry once
+      try {
+        const disposableKeys = [
+          'thekho_transactions_v1',
+          `${CACHE_TS_PREFIX}thekho_transactions_v1`,
+          'thekho_master_container_tags_v1',
+          `${CACHE_TS_PREFIX}thekho_master_container_tags_v1`,
+          'thekho_daily_reports_v1',
+          `${CACHE_TS_PREFIX}thekho_daily_reports_v1`,
+        ];
+        disposableKeys.forEach((dk) => localStorage.removeItem(dk));
+
+        const cutoffMs = Date.now() - 35 * 24 * 60 * 60 * 1000;
+        const rawLogs = localStorage.getItem(STORAGE_KEYS.KITTING_SCAN_LOGS);
+        if (rawLogs) {
+          const parsedLogs = JSON.parse(decompressStorageValue(rawLogs) || rawLogs);
+          if (Array.isArray(parsedLogs)) {
+            const keptLogs = parsedLogs.filter((l: any) => {
+              const t = new Date(l?.timestamp || l?.createdAt || 0).getTime();
+              return !isNaN(t) && t >= cutoffMs;
+            });
+            localStorage.setItem(STORAGE_KEYS.KITTING_SCAN_LOGS, compressStorageValue(JSON.stringify(keptLogs)));
+          }
+        }
+      } catch (_) {}
+
+      try {
+        localStorage.setItem(key, value);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+    return false;
+  }
+}
+
 // Helper for localStorage cached data
 export function getLocalCacheData<T>(key: string): { data: T | null; timestamp: string | null } {
   try {
@@ -192,11 +238,23 @@ export function getLocalCacheData<T>(key: string): { data: T | null; timestamp: 
     if (rawData) {
       const decompressed = decompressStorageValue(rawData);
       if (decompressed) {
-        return { data: JSON.parse(decompressed) as T, timestamp: ts };
+        const parsed = JSON.parse(decompressed) as T;
+        if (ts) {
+          memoryKvStore.set(key, { data: parsed, timestamp: ts });
+        }
+        return { data: parsed, timestamp: ts };
       }
+    }
+    const mem = memoryKvStore.get(key);
+    if (mem) {
+      return { data: mem.data as T, timestamp: mem.timestamp };
     }
     return { data: null, timestamp: ts };
   } catch {
+    const mem = memoryKvStore.get(key);
+    if (mem) {
+      return { data: mem.data as T, timestamp: mem.timestamp };
+    }
     return { data: null, timestamp: null };
   }
 }
@@ -205,6 +263,7 @@ export function setLocalCacheData<T>(key: string, data: T, timestamp?: string): 
   // CRITICAL ARCHITECTURE RULE: thekho_transactions_v1 and thekho_master_container_tags_v1
   // MUST NEVER be saved to localStorage (Source of Truth is Supabase Cloud).
   if (key === STORAGE_KEYS.TRANSACTIONS || key === STORAGE_KEYS.MASTER_CONTAINER_TAGS || key === 'thekho_transactions_v1' || key === 'thekho_master_container_tags_v1') {
+    memoryKvStore.delete(key);
     try {
       localStorage.removeItem(key);
       localStorage.removeItem(`${CACHE_TS_PREFIX}${key}`);
@@ -220,9 +279,11 @@ export function setLocalCacheData<T>(key: string, data: T, timestamp?: string): 
       const activeQueue = (data as any[]).filter(
         (item) => item.status === 'PENDING_KITTING' || item.status === 'IN_BUFFER'
       );
+      memoryKvStore.set(key, { data: activeQueue, timestamp: ts });
       const jsonStr = JSON.stringify(activeQueue);
-      localStorage.setItem(key, compressStorageValue(jsonStr));
-      localStorage.setItem(`${CACHE_TS_PREFIX}${key}`, ts);
+      if (safeWriteLocalItem(key, compressStorageValue(jsonStr))) {
+        safeWriteLocalItem(`${CACHE_TS_PREFIX}${key}`, ts);
+      }
       return;
     }
 
@@ -240,9 +301,11 @@ export function setLocalCacheData<T>(key: string, data: T, timestamp?: string): 
         locations: p.locations || [],
         updatedAt: p.updatedAt,
       }));
+      memoryKvStore.set(key, { data: compactParts, timestamp: ts });
       const jsonStr = JSON.stringify(compactParts);
-      localStorage.setItem(key, compressStorageValue(jsonStr));
-      localStorage.setItem(`${CACHE_TS_PREFIX}${key}`, ts);
+      if (safeWriteLocalItem(key, compressStorageValue(jsonStr))) {
+        safeWriteLocalItem(`${CACHE_TS_PREFIX}${key}`, ts);
+      }
       return;
     }
 
@@ -267,6 +330,10 @@ export function setLocalCacheData<T>(key: string, data: T, timestamp?: string): 
           if (Array.isArray(p)) existingCalls = p;
         }
       } catch (_) {}
+      if (existingCalls.length === 0) {
+        const memCalls = memoryKvStore.get(key)?.data;
+        if (Array.isArray(memCalls)) existingCalls = memCalls;
+      }
 
       const existingMap = new Map<string, any>();
       for (const ex of existingCalls) {
@@ -312,9 +379,11 @@ export function setLocalCacheData<T>(key: string, data: T, timestamp?: string): 
       const mergedIncoming = Array.from(map.values()).sort(
         (a, b) => new Date(b.requestedAt || 0).getTime() - new Date(a.requestedAt || 0).getTime()
       );
+      memoryKvStore.set(key, { data: mergedIncoming, timestamp: ts });
       const jsonStr = JSON.stringify(mergedIncoming);
-      localStorage.setItem(key, compressStorageValue(jsonStr));
-      localStorage.setItem(`${CACHE_TS_PREFIX}${key}`, ts);
+      if (safeWriteLocalItem(key, compressStorageValue(jsonStr))) {
+        safeWriteLocalItem(`${CACHE_TS_PREFIX}${key}`, ts);
+      }
       return;
     }
 
@@ -345,21 +414,26 @@ export function setLocalCacheData<T>(key: string, data: T, timestamp?: string): 
       const mergedLogs = Array.from(logMap.values()).sort(
         (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
       );
+      memoryKvStore.set(key, { data: mergedLogs, timestamp: ts });
       const jsonStr = JSON.stringify(mergedLogs);
-      localStorage.setItem(key, compressStorageValue(jsonStr));
-      localStorage.setItem(`${CACHE_TS_PREFIX}${key}`, ts);
+      if (safeWriteLocalItem(key, compressStorageValue(jsonStr))) {
+        safeWriteLocalItem(`${CACHE_TS_PREFIX}${key}`, ts);
+      }
       return;
     }
 
+    memoryKvStore.set(key, { data, timestamp: ts });
     const jsonStr = JSON.stringify(data);
-    localStorage.setItem(key, compressStorageValue(jsonStr));
-    localStorage.setItem(`${CACHE_TS_PREFIX}${key}`, ts);
+    if (safeWriteLocalItem(key, compressStorageValue(jsonStr))) {
+      safeWriteLocalItem(`${CACHE_TS_PREFIX}${key}`, ts);
+    }
   } catch {
-    // QuotaExceeded or private browsing mode safe fallback
+    // QuotaExceeded or private browsing mode safe fallback (memoryKvStore still updated above if reached)
   }
 }
 
 export function removeLocalCacheData(key: string): void {
+  memoryKvStore.delete(key);
   try {
     localStorage.removeItem(key);
     localStorage.removeItem(`${CACHE_TS_PREFIX}${key}`);

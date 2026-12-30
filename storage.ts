@@ -4283,34 +4283,47 @@ export const storageService = {
   // --- KITTING QUEUE METHODS ---
   getKittingQueue(): KittingQueueItem[] {
     const raw = safeGetRaw(KITTING_QUEUE_KEY);
-    if (!raw) {
-      safeSetRaw(KITTING_QUEUE_KEY, JSON.stringify(INITIAL_KITTING_QUEUE));
-      return INITIAL_KITTING_QUEUE;
-    }
-    try {
-      const items: KittingQueueItem[] = JSON.parse(raw);
-      // Auto-enforce 35-day retention policy on completed records
-      const cutoffTime = Date.now() - 35 * 24 * 60 * 60 * 1000;
-      let hasPruned = false;
-      const validItems = items.filter((item) => {
-        const isCompleted = item.status === 'IN_BUFFER' || item.status === 'DELIVERED';
-        if (!isCompleted) return true;
-        const itemTime = new Date(item.endTime || item.createdAt).getTime();
-        if (itemTime < cutoffTime) {
-          hasPruned = true;
-          return false;
+    let items: KittingQueueItem[] | null = null;
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          items = parsed;
         }
-        return true;
-      });
-
-      if (hasPruned) {
-        safeSetRaw(KITTING_QUEUE_KEY, JSON.stringify(validItems));
-        supabaseKeyStore.set(STORAGE_KEYS.KITTING_QUEUE, validItems);
+      } catch {
+        items = null;
       }
-      return validItems;
-    } catch {
-      return INITIAL_KITTING_QUEUE;
     }
+
+    if (!items) {
+      const fallback = getLocalCacheData<KittingQueueItem[]>(STORAGE_KEYS.KITTING_QUEUE).data;
+      if (Array.isArray(fallback)) {
+        items = fallback;
+      }
+    }
+
+    if (!items) {
+      return [];
+    }
+
+    // Auto-enforce 35-day retention policy on DELIVERED / IN_BUFFER records in local view
+    const cutoffTime = Date.now() - 35 * 24 * 60 * 60 * 1000;
+    let hasPruned = false;
+    const validItems = items.filter((item) => {
+      const isCompleted = item.status === 'IN_BUFFER' || item.status === 'DELIVERED';
+      if (!isCompleted) return true;
+      const itemTime = new Date(item.endTime || item.createdAt).getTime();
+      if (!isNaN(itemTime) && itemTime < cutoffTime) {
+        hasPruned = true;
+        return false;
+      }
+      return true;
+    });
+
+    if (hasPruned) {
+      safeSetRaw(KITTING_QUEUE_KEY, JSON.stringify(validItems));
+    }
+    return validItems;
   },
 
   saveKittingQueue(items: KittingQueueItem[]): void {
@@ -6235,12 +6248,14 @@ export const storageService = {
   // --- BOM EXPORT VOUCHERS STORAGE ---
   getBomExportVouchers(): BomExportVoucher[] {
     const data = safeGetRaw(BOM_VOUCHERS_KEY);
-    if (!data) return [];
-    try {
-      return JSON.parse(data);
-    } catch {
-      return [];
+    if (data) {
+      try {
+        const parsed = JSON.parse(data);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {}
     }
+    const fallback = getLocalCacheData<BomExportVoucher[]>(STORAGE_KEYS.BOM_VOUCHERS).data;
+    return Array.isArray(fallback) ? fallback : [];
   },
 
   getBomVouchers(): BomExportVoucher[] {
@@ -6559,11 +6574,12 @@ export const storageService = {
     let restoredQueueItems = 0;
     let cleanedDuplicates = 0;
 
-    const days = options?.daysLimit && options.daysLimit > 0 ? options.daysLimit : 7;
+    const days = options?.daysLimit && options.daysLimit > 0 ? options.daysLimit : 45;
     const cutoffTime = Date.now() - days * 24 * 60 * 60 * 1000;
 
     let vouchers = this.getBomExportVouchers();
     let queue = this.getKittingQueue();
+    const manuallyCompletedVouchers = this.getManuallyCompletedVouchers();
     const modelBoms = this.getModelBOMs();
     const partsByCodeMap = new Map<string, Part>();
     for (const p of this.getParts()) {
@@ -7431,9 +7447,22 @@ export const storageService = {
         const totalQtyRemaining = Math.max(0, Math.round((totalQtyRequired - totalQtyOut) * 1000) / 1000);
         const overallStatus: 'PARTIAL' | 'COMPLETED' = totalQtyRemaining > 0 ? 'PARTIAL' : 'COMPLETED';
 
-        targetVoucherTitle = productionOrder
-          ? `Xuất theo Excel (${productionOrder})`
-          : `Phiếu Xuất Excel ${targetVoucherCode}`;
+        const codePrefix = `${targetVoucherCode}__`;
+        const mcvMatch = manuallyCompletedVouchers.find((k) => k.startsWith(codePrefix));
+        const txReason = (groupTxs[0]?.reasonOrPurpose || '').trim();
+        const isGenericReason =
+          !txReason ||
+          txReason === 'Xuất sản xuất FIFO' ||
+          txReason === 'Sản xuất theo đơn hàng / LSX' ||
+          txReason.startsWith('Xuất theo file');
+
+        targetVoucherTitle = mcvMatch
+          ? mcvMatch.slice(codePrefix.length)
+          : !isGenericReason
+            ? txReason
+            : productionOrder
+              ? `Xuất theo Excel (${productionOrder})`
+              : txReason || `Phiếu Xuất Excel ${targetVoucherCode}`;
 
         const restoredExcelVoucher: BomExportVoucher = {
           id: `vch-excel-${isNaN(gTime) ? Date.now() : gTime}-${groupIdx}-${targetVoucherCode}`,
@@ -7604,14 +7633,14 @@ export const storageService = {
     scannedCount: number;
     totalVouchersCount: number;
   }> {
-    const days = options?.daysLimit && options.daysLimit > 0 ? options.daysLimit : 7;
+    const days = options?.daysLimit && options.daysLimit > 0 ? options.daysLimit : 45;
     const cutoffTime = Date.now() - days * 24 * 60 * 60 * 1000;
 
     let txs = this.getTransactions();
     try {
       const recentTxs = await supabaseRelationalStore.selectRecentTransactions(
         new Date(cutoffTime).toISOString(),
-        5000
+        15000
       );
       if (recentTxs && recentTxs.length > 0) {
         const txMap = new Map<string, Transaction>();
@@ -8869,11 +8898,22 @@ export const storageService = {
         kvSyncResult.updatedKeys.includes(STORAGE_KEYS.BOM_VOUCHERS) ||
         kvSyncResult.updatedKeys.includes(STORAGE_KEYS.KITTING_QUEUE);
       if (transactions && transactions.length > 0 && (needFullReconcileLedger || newDeltaCount > 0 || kvChangedVouchersOrQueue)) {
-        const healRes = this.reconcileBomVouchersAndQueueInMemory(transactions, { daysLimit: 7 });
-        if (healRes.vouchersUpdated || healRes.queueUpdated) {
+        const preVouchersCount = this.getBomExportVouchers().length;
+        const prePendingQueueCount = this.getKittingQueue().filter((q) => q.status === 'PENDING_KITTING').length;
+        const healRes = this.reconcileBomVouchersAndQueueInMemory(transactions, { daysLimit: 45 });
+        const postPendingQueueCount = healRes.queue.filter((q) => q.status === 'PENDING_KITTING').length;
+
+        const safeToPushVouchers =
+          healRes.vouchersUpdated &&
+          !(preVouchersCount > 0 && healRes.vouchers.length < preVouchersCount && healRes.cleanedDuplicates === 0);
+        const safeToPushQueue =
+          healRes.queueUpdated &&
+          !(prePendingQueueCount > 0 && postPendingQueueCount < prePendingQueueCount && healRes.restoredQueueItems === 0 && !healRes.vouchersUpdated);
+
+        if (safeToPushVouchers || safeToPushQueue) {
           await Promise.all([
-            healRes.vouchersUpdated ? supabaseKeyStore.set(STORAGE_KEYS.BOM_VOUCHERS, healRes.vouchers).catch(() => {}) : Promise.resolve(),
-            healRes.queueUpdated ? supabaseKeyStore.set(STORAGE_KEYS.KITTING_QUEUE, healRes.queue).catch(() => {}) : Promise.resolve(),
+            safeToPushVouchers ? supabaseKeyStore.set(STORAGE_KEYS.BOM_VOUCHERS, healRes.vouchers).catch(() => {}) : Promise.resolve(),
+            safeToPushQueue ? supabaseKeyStore.set(STORAGE_KEYS.KITTING_QUEUE, healRes.queue).catch(() => {}) : Promise.resolve(),
           ]);
         }
       }
@@ -8917,6 +8957,13 @@ export const storageService = {
     const { isConfigured } = getActiveSupabaseClient();
     if (!isConfigured) {
       return { success: false, message: 'Chưa cấu hình SUPABASE_URL và SUPABASE_ANON_KEY!' };
+    }
+
+    if (this.getParts().length === 0) {
+      return {
+        success: false,
+        message: 'Bộ nhớ cục bộ đang trống, đã chặn ghi đè lên Supabase để bảo vệ dữ liệu Cloud. Vui lòng Đồng bộ từ Supabase trước!',
+      };
     }
 
     try {
@@ -9154,17 +9201,36 @@ export const storageService = {
     }
 
     // 8. Dọn dẹp Phiếu Xuất BOM đã hoàn thành cũ (thekho_bom_vouchers_v1)
+    // CHÚ Ý: Tuyệt đối KHÔNG xóa phiếu vẫn còn linh kiện PENDING_KITTING trong hàng chờ bóc tách
     try {
+      const rawQueueForCheck = safeGetRaw(KITTING_QUEUE_KEY);
+      const activePendingVoucherCodes = new Set<string>();
+      if (rawQueueForCheck) {
+        const qItems: KittingQueueItem[] = JSON.parse(rawQueueForCheck);
+        if (Array.isArray(qItems)) {
+          qItems.forEach((qi) => {
+            if (qi.status === 'PENDING_KITTING' && qi.voucherCode) {
+              activePendingVoucherCodes.add(qi.voucherCode.trim().toUpperCase());
+            }
+          });
+        }
+      }
       const rawVouchers = safeGetRaw(BOM_VOUCHERS_KEY);
       if (rawVouchers) {
         const vouchers: BomExportVoucher[] = JSON.parse(rawVouchers);
         if (Array.isArray(vouchers)) {
+          const voucherRetentionMs = Math.max(retentionDays, 45) * 24 * 60 * 60 * 1000;
+          const voucherCutoffMs = Date.now() - voucherRetentionMs;
           const keptVouchers = vouchers.filter((v) => {
             if (v.status !== 'COMPLETED' && v.status !== 'ROLLED_BACK') {
               return true;
             }
+            const vCodeUpper = (v.voucherCode || '').trim().toUpperCase();
+            if (vCodeUpper && activePendingVoucherCodes.has(vCodeUpper)) {
+              return true;
+            }
             const time = new Date(v.createdAt).getTime();
-            return !isNaN(time) && time >= cutoffMs;
+            return !isNaN(time) && time >= voucherCutoffMs;
           });
           if (keptVouchers.length < vouchers.length) {
             prunedBomVouchers = vouchers.length - keptVouchers.length;

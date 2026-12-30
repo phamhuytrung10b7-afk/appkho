@@ -160,10 +160,10 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
     setIsReconciling(true);
     setMessage({
       type: 'info' as any,
-      text: '🔄 Đang tiến hành đối soát các giao dịch xuất BOM & File Excel trong tuần và kiểm tra bù phiếu lên Supabase Cloud...',
+      text: '🔄 Đang tiến hành đối soát các giao dịch xuất BOM & File Excel trong 45 ngày gần nhất và kiểm tra bù phiếu lên Supabase Cloud...',
     });
     try {
-      const result = await storageService.reconcileBomVouchersAndQueueFromTransactions({ daysLimit: 7 });
+      const result = await storageService.reconcileBomVouchersAndQueueFromTransactions({ daysLimit: 45 });
       refreshSavedVouchers();
       onSuccess();
 
@@ -179,7 +179,7 @@ export const StockOutView: React.FC<StockOutViewProps> = ({ parts, settings, onS
       } else {
         setMessage({
           type: 'success',
-          text: `✅ Đã đối soát xong ${result.scannedCount} giao dịch BOM & Excel trong tuần! Toàn bộ phiếu xuất kho đều đầy đủ, không có phiếu nào bị thiếu.`,
+          text: `✅ Đã đối soát xong ${result.scannedCount} giao dịch BOM & Excel trong 45 ngày gần nhất! Toàn bộ phiếu xuất kho đều đầy đủ, không có phiếu nào bị thiếu.`,
         });
       }
     } catch (err: any) {
