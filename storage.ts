@@ -2,7 +2,7 @@ import { Part, PartLocationStock, Transaction, StockCheckRecord, AppSettings, Co
 import { initialParts, initialTransactions, initialSettings } from './sampleData';
 import { MasterKittingTag, SAMPLE_MASTER_TAGS } from './masterExcelParser';
 import { getPartGroupConfig } from './partGroupColors';
-import { supabaseKeyStore, supabaseRelationalStore, STORAGE_KEYS, batchExecuteNgTransaction, mergePartsKvWithCloud, mapSupabaseRowToTransaction, getLocalCacheData, setLocalCacheData } from './supabaseStorage';
+import { supabaseKeyStore, supabaseRelationalStore, STORAGE_KEYS, batchExecuteNgTransaction, mergePartsKvWithCloud, mapSupabaseRowToTransaction, getLocalCacheData, setLocalCacheData, hydrateIdbKvCache, KITTING_PENDING_RETENTION_DAYS } from './supabaseStorage';
 import { getActiveSupabaseClient } from './supabase';
 import { compressStorageValue, decompressStorageValue, optimizeAllExistingLocalStorage } from './storageCompression';
 import { loadCachedTxLedger, saveCachedTxLedger } from './transactionIdbCache';
@@ -3732,17 +3732,20 @@ export const storageService = {
 
   // Container Batches (History of QR codes generated from Excel)
   getContainerBatches(): ContainerBatch[] {
+    const cached = getLocalCacheData<ContainerBatch[]>(STORAGE_KEYS.CONTAINER_BATCHES).data;
+    if (Array.isArray(cached)) return cached;
     const raw = safeGetRaw(CONTAINER_BATCHES_KEY);
     if (!raw) return [];
     try {
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
   },
 
   saveContainerBatches(batches: ContainerBatch[]): void {
-    safeSetRaw(CONTAINER_BATCHES_KEY, JSON.stringify(batches));
+    setLocalCacheData(STORAGE_KEYS.CONTAINER_BATCHES, batches);
     supabaseKeyStore.set(STORAGE_KEYS.CONTAINER_BATCHES, batches);
   },
 
@@ -3765,10 +3768,13 @@ export const storageService = {
 
   // Model BOMs
   getModelBOMs(): ModelBOM[] {
+    const cached = getLocalCacheData<ModelBOM[]>(STORAGE_KEYS.MODEL_BOMS).data;
+    if (Array.isArray(cached)) return cached;
     const raw = safeGetRaw(MODEL_BOMS_KEY);
     if (!raw) return [];
     try {
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
@@ -3782,13 +3788,13 @@ export const storageService = {
     } else {
       boms.unshift(bom);
     }
-    safeSetRaw(MODEL_BOMS_KEY, JSON.stringify(boms));
+    setLocalCacheData(STORAGE_KEYS.MODEL_BOMS, boms);
     supabaseKeyStore.set(STORAGE_KEYS.MODEL_BOMS, boms);
   },
 
   deleteModelBOM(id: string): void {
     const boms = this.getModelBOMs().filter(b => b.id !== id);
-    safeSetRaw(MODEL_BOMS_KEY, JSON.stringify(boms));
+    setLocalCacheData(STORAGE_KEYS.MODEL_BOMS, boms);
     supabaseKeyStore.set(STORAGE_KEYS.MODEL_BOMS, boms);
   },
 
@@ -3895,6 +3901,8 @@ export const storageService = {
 
   // Used QR Tokens (To prevent scanning the same Cont QR tag twice)
   getUsedQrTokens(): Record<string, { scannedAt: string; scannedBy?: string; partCode: string; quantity: number; importedQuantity?: number; contNumber: string }> {
+    const cached = getLocalCacheData<Record<string, any>>(STORAGE_KEYS.USED_QR_TOKENS).data;
+    if (cached && typeof cached === 'object') return cached;
     const raw = safeGetRaw(USED_QR_TOKENS_KEY);
     if (!raw) return {};
     try {
@@ -3941,7 +3949,7 @@ export const storageService = {
   },
 
   saveUsedQrTokens(tokens: Record<string, any>): void {
-    safeSetRaw(USED_QR_TOKENS_KEY, JSON.stringify(tokens));
+    setLocalCacheData(STORAGE_KEYS.USED_QR_TOKENS, tokens);
     supabaseKeyStore.set(STORAGE_KEYS.USED_QR_TOKENS, tokens);
   },
 
@@ -4282,23 +4290,21 @@ export const storageService = {
 
   // --- KITTING QUEUE METHODS ---
   getKittingQueue(): KittingQueueItem[] {
-    const raw = safeGetRaw(KITTING_QUEUE_KEY);
     let items: KittingQueueItem[] | null = null;
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          items = parsed;
+    const cached = getLocalCacheData<KittingQueueItem[]>(STORAGE_KEYS.KITTING_QUEUE).data;
+    if (Array.isArray(cached)) {
+      items = cached;
+    } else {
+      const raw = safeGetRaw(KITTING_QUEUE_KEY);
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            items = parsed;
+          }
+        } catch {
+          items = null;
         }
-      } catch {
-        items = null;
-      }
-    }
-
-    if (!items) {
-      const fallback = getLocalCacheData<KittingQueueItem[]>(STORAGE_KEYS.KITTING_QUEUE).data;
-      if (Array.isArray(fallback)) {
-        items = fallback;
       }
     }
 
@@ -4306,38 +4312,60 @@ export const storageService = {
       return [];
     }
 
-    // Auto-enforce 35-day retention policy on DELIVERED / IN_BUFFER records in local view
-    const cutoffTime = Date.now() - 35 * 24 * 60 * 60 * 1000;
+    // Auto-enforce 30-day retention policy on PENDING_KITTING and 35-day on IN_BUFFER / DELIVERED
+    const nowMs = Date.now();
+    const pendingCutoffTime = nowMs - KITTING_PENDING_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+    const completedCutoffTime = nowMs - 35 * 24 * 60 * 60 * 1000;
     let hasPruned = false;
     const validItems = items.filter((item) => {
-      const isCompleted = item.status === 'IN_BUFFER' || item.status === 'DELIVERED';
-      if (!isCompleted) return true;
-      const itemTime = new Date(item.endTime || item.createdAt).getTime();
-      if (!isNaN(itemTime) && itemTime < cutoffTime) {
+      if (!item) {
         hasPruned = true;
         return false;
       }
-      return true;
+      if (item.status === 'PENDING_KITTING') {
+        const itemTime = new Date(item.createdAt || 0).getTime();
+        if (!isNaN(itemTime) && itemTime > 0 && itemTime < pendingCutoffTime) {
+          hasPruned = true;
+          return false;
+        }
+        return true;
+      }
+      if (item.status === 'IN_BUFFER' || item.status === 'DELIVERED') {
+        const itemTime = new Date(item.endTime || item.createdAt || 0).getTime();
+        if (!isNaN(itemTime) && itemTime > 0 && itemTime < completedCutoffTime) {
+          hasPruned = true;
+          return false;
+        }
+        return true;
+      }
+      hasPruned = true;
+      return false;
     });
 
     if (hasPruned) {
-      safeSetRaw(KITTING_QUEUE_KEY, JSON.stringify(validItems));
+      setLocalCacheData(STORAGE_KEYS.KITTING_QUEUE, validItems);
     }
     return validItems;
   },
 
   saveKittingQueue(items: KittingQueueItem[]): void {
-    // Tối ưu hóa: lưu các đơn PENDING_KITTING, IN_BUFFER và DELIVERED trong vòng 35 ngày
-    const cutoffTime = Date.now() - 35 * 24 * 60 * 60 * 1000;
+    // Tự động xóa đơn chờ bóc tách (PENDING_KITTING) quá 30 ngày, và lưu IN_BUFFER / DELIVERED trong vòng 35 ngày
+    const nowMs = Date.now();
+    const pendingCutoffTime = nowMs - KITTING_PENDING_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+    const completedCutoffTime = nowMs - 35 * 24 * 60 * 60 * 1000;
     const activeQueue = items.filter((item) => {
-      if (item.status === 'PENDING_KITTING' || item.status === 'IN_BUFFER') return true;
-      if (item.status === 'DELIVERED') {
-        const itemTime = new Date(item.endTime || item.createdAt).getTime();
-        return itemTime >= cutoffTime;
+      if (!item) return false;
+      if (item.status === 'PENDING_KITTING') {
+        const itemTime = new Date(item.createdAt || 0).getTime();
+        return isNaN(itemTime) || itemTime <= 0 || itemTime >= pendingCutoffTime;
+      }
+      if (item.status === 'IN_BUFFER' || item.status === 'DELIVERED') {
+        const itemTime = new Date(item.endTime || item.createdAt || 0).getTime();
+        return isNaN(itemTime) || itemTime <= 0 || itemTime >= completedCutoffTime;
       }
       return false;
     });
-    safeSetRaw(KITTING_QUEUE_KEY, JSON.stringify(activeQueue));
+    setLocalCacheData(STORAGE_KEYS.KITTING_QUEUE, activeQueue);
     supabaseKeyStore.set(STORAGE_KEYS.KITTING_QUEUE, activeQueue);
   },
 
@@ -5041,7 +5069,7 @@ export const storageService = {
               fifoLocation: p ? p.location || 'Kho chính' : 'Kho chính',
             });
           }
-          localStorage.setItem(BOM_VOUCHERS_KEY, JSON.stringify(vouchers));
+          setLocalCacheData(STORAGE_KEYS.BOM_VOUCHERS, vouchers);
           await supabaseKeyStore.set(STORAGE_KEYS.BOM_VOUCHERS, vouchers);
         }
       }
@@ -5136,7 +5164,7 @@ export const storageService = {
           }
           v.totalPartsCount = v.items.length;
           v.totalQtyOut = v.items.reduce((sum, i) => sum + (i.totalQtyOut || i.exportedQty || 0), 0);
-          localStorage.setItem(BOM_VOUCHERS_KEY, JSON.stringify(vouchers));
+          setLocalCacheData(STORAGE_KEYS.BOM_VOUCHERS, vouchers);
           await supabaseKeyStore.set(STORAGE_KEYS.BOM_VOUCHERS, vouchers);
         }
       }
@@ -5494,42 +5522,43 @@ export const storageService = {
 
   getMaterialCallRequests(): MaterialCallRequest[] {
     const deletedIds = this.getDeletedCallIds();
-    const raw = safeGetRaw(MATERIAL_CALLS_KEY);
-    if (!raw) {
-      const cached = getLocalCacheData<MaterialCallRequest[]>(STORAGE_KEYS.MATERIAL_CALLS);
-      if (cached && Array.isArray(cached.data) && cached.data.length > 0) {
-        const filtered = cached.data.filter((c) => c && c.requestId && !deletedIds.has(c.requestId));
-        safeSetRaw(MATERIAL_CALLS_KEY, JSON.stringify(filtered));
-        return filtered;
+    let items: MaterialCallRequest[] | null = null;
+    const cached = getLocalCacheData<MaterialCallRequest[]>(STORAGE_KEYS.MATERIAL_CALLS).data;
+    if (Array.isArray(cached)) {
+      items = cached;
+    } else {
+      const raw = safeGetRaw(MATERIAL_CALLS_KEY);
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) items = parsed;
+        } catch {}
       }
-      return [];
     }
-    try {
-      const items: MaterialCallRequest[] = JSON.parse(raw);
-      const cutoffTime = Date.now() - 35 * 24 * 60 * 60 * 1000;
-      let hasPruned = false;
-      const validItems = items.filter((item) => {
-        if (!item || !item.requestId || deletedIds.has(item.requestId)) {
-          hasPruned = true;
-          return false;
-        }
-        const isCompleted = item.status === 'COMPLETED';
-        if (!isCompleted) return true;
-        const itemTime = new Date(item.deliveredAt || item.requestedAt).getTime();
-        if (itemTime < cutoffTime) {
-          hasPruned = true;
-          return false;
-        }
-        return true;
-      });
+    if (!items) return [];
 
-      if (hasPruned) {
-        safeSetRaw(MATERIAL_CALLS_KEY, JSON.stringify(validItems));
+    const cutoffTime = Date.now() - 35 * 24 * 60 * 60 * 1000;
+    let hasPruned = false;
+    const validItems = items.filter((item) => {
+      if (!item || !item.requestId || deletedIds.has(item.requestId)) {
+        hasPruned = true;
+        return false;
       }
-      return validItems;
-    } catch {
-      return [];
+      const isCompleted = item.status === 'COMPLETED';
+      if (!isCompleted) return true;
+      const itemTime = new Date(item.deliveredAt || item.requestedAt).getTime();
+      if (!isNaN(itemTime) && itemTime < cutoffTime) {
+        hasPruned = true;
+        return false;
+      }
+      return true;
+    });
+
+    if (hasPruned) {
+      const existingCache = getLocalCacheData<MaterialCallRequest[]>(STORAGE_KEYS.MATERIAL_CALLS);
+      setLocalCacheData(STORAGE_KEYS.MATERIAL_CALLS, validItems, existingCache?.timestamp || undefined);
     }
+    return validItems;
   },
 
   async fetchMaterialCallsFromCloud(forceFetch: boolean = false): Promise<MaterialCallRequest[]> {
@@ -5602,7 +5631,6 @@ export const storageService = {
     const cleanReqs = reqs.filter((r) => r && r.requestId && !deletedIds.has(r.requestId));
     const existingCache = getLocalCacheData<MaterialCallRequest[]>(STORAGE_KEYS.MATERIAL_CALLS);
     const cacheTs = existingCache?.timestamp || new Date().toISOString();
-    safeSetRaw(MATERIAL_CALLS_KEY, JSON.stringify(cleanReqs));
     setLocalCacheData(STORAGE_KEYS.MATERIAL_CALLS, cleanReqs, cacheTs);
   },
 
@@ -6247,6 +6275,8 @@ export const storageService = {
 
   // --- BOM EXPORT VOUCHERS STORAGE ---
   getBomExportVouchers(): BomExportVoucher[] {
+    const cached = getLocalCacheData<BomExportVoucher[]>(STORAGE_KEYS.BOM_VOUCHERS).data;
+    if (Array.isArray(cached)) return cached;
     const data = safeGetRaw(BOM_VOUCHERS_KEY);
     if (data) {
       try {
@@ -6254,8 +6284,7 @@ export const storageService = {
         if (Array.isArray(parsed)) return parsed;
       } catch {}
     }
-    const fallback = getLocalCacheData<BomExportVoucher[]>(STORAGE_KEYS.BOM_VOUCHERS).data;
-    return Array.isArray(fallback) ? fallback : [];
+    return [];
   },
 
   getBomVouchers(): BomExportVoucher[] {
@@ -6263,7 +6292,7 @@ export const storageService = {
   },
 
   saveBomExportVouchers(vouchers: BomExportVoucher[]): void {
-    safeSetRaw(BOM_VOUCHERS_KEY, JSON.stringify(vouchers));
+    setLocalCacheData(STORAGE_KEYS.BOM_VOUCHERS, vouchers);
     supabaseKeyStore.set(STORAGE_KEYS.BOM_VOUCHERS, vouchers);
 
     // CRITICAL: Tự động gỡ các mã phiếu đang HOẠT ĐỘNG (chưa rollback) khỏi danh sách đã xóa
@@ -6574,7 +6603,7 @@ export const storageService = {
     let restoredQueueItems = 0;
     let cleanedDuplicates = 0;
 
-    const days = options?.daysLimit && options.daysLimit > 0 ? options.daysLimit : 45;
+    const days = options?.daysLimit && options.daysLimit > 0 ? options.daysLimit : KITTING_PENDING_RETENTION_DAYS;
     const cutoffTime = Date.now() - days * 24 * 60 * 60 * 1000;
 
     let vouchers = this.getBomExportVouchers();
@@ -6640,18 +6669,44 @@ export const storageService = {
       }
     });
 
-    // Dọn dẹp ngay các mục PENDING_KITTING mồ côi của những phiếu đã Rollback hoặc đã bị Xóa
+    // Dọn dẹp ngay các mục PENDING_KITTING mồ côi của những phiếu đã Rollback / Xóa hoặc quá 30 ngày
     let queueUpdated = false;
     let vouchersUpdated = false;
+    const pendingCutoffMs = Date.now() - KITTING_PENDING_RETENTION_DAYS * 24 * 60 * 60 * 1000;
     const beforeLen = queue.length;
     queue = queue.filter((q) => {
-      if (q.status === 'PENDING_KITTING' && q.voucherCode && rolledBackOrDeletedCodes.has(q.voucherCode.trim().toUpperCase())) {
-        return false;
+      if (q.status === 'PENDING_KITTING') {
+        if (q.voucherCode && rolledBackOrDeletedCodes.has(q.voucherCode.trim().toUpperCase())) {
+          return false;
+        }
+        const qt = new Date(q.createdAt || 0).getTime();
+        if (!isNaN(qt) && qt > 0 && qt < pendingCutoffMs) {
+          return false;
+        }
       }
       return true;
     });
     if (queue.length !== beforeLen) {
       queueUpdated = true;
+    }
+
+    // Dọn các phiếu xuất quá 30 ngày không còn linh kiện PENDING_KITTING
+    const activePendingCodesForPrune = new Set<string>();
+    queue.forEach((q) => {
+      if (q.status === 'PENDING_KITTING' && q.voucherCode) {
+        activePendingCodesForPrune.add(q.voucherCode.trim().toUpperCase());
+      }
+    });
+    const beforeVLen = vouchers.length;
+    vouchers = vouchers.filter((v) => {
+      const vc = (v.voucherCode || '').trim().toUpperCase();
+      if (vc && activePendingCodesForPrune.has(vc)) return true;
+      const vt = new Date(v.createdAt || v.dateTime || 0).getTime();
+      if (!isNaN(vt) && vt > 0 && vt < pendingCutoffMs) return false;
+      return true;
+    });
+    if (vouchers.length !== beforeVLen) {
+      vouchersUpdated = true;
     }
 
     // Tìm các giao dịch xuất theo BOM trong phạm vi thời gian chỉ định (loại trừ phiếu xuất qua file Excel)
@@ -6923,6 +6978,42 @@ export const storageService = {
     }
     queue = disambiguatedQueue;
 
+    // O(1) lookup indexes so reconciliation runs in O(N+M) instead of O(N*M)
+    const queueTxIdSet = new Set<string>();
+    const pendingBomByKey = new Map<string, KittingQueueItem>();
+    const pendingBomNoTitleByKey = new Map<string, KittingQueueItem>();
+    const excelQueueByVoucherPart = new Map<string, KittingQueueItem[]>();
+
+    const indexQueueItem = (q: KittingQueueItem) => {
+      if (q.transactionId) queueTxIdSet.add(q.transactionId);
+      if (Array.isArray(q.transactionIds)) {
+        for (const tid of q.transactionIds) {
+          if (tid) queueTxIdSet.add(tid);
+        }
+      }
+      const vcUp = (q.voucherCode || '').trim().toUpperCase();
+      const pLow = (q.partCode || '').trim().toLowerCase();
+      if (!vcUp || !pLow) return;
+      const vpKey = `${vcUp}__${pLow}`;
+      if (!excelQueueByVoucherPart.has(vpKey)) {
+        excelQueueByVoucherPart.set(vpKey, [q]);
+      } else {
+        excelQueueByVoucherPart.get(vpKey)!.push(q);
+      }
+      if (q.status === 'PENDING_KITTING') {
+        const titleLow = (q.voucherTitle || '').trim().toLowerCase();
+        if (titleLow) {
+          const fullKey = `${vcUp}__${titleLow}__${pLow}`;
+          if (!pendingBomByKey.has(fullKey)) pendingBomByKey.set(fullKey, q);
+        } else if (!pendingBomNoTitleByKey.has(vpKey)) {
+          pendingBomNoTitleByKey.set(vpKey, q);
+        }
+      }
+    };
+    for (const q of queue) {
+      indexQueueItem(q);
+    }
+
     groupMap.forEach((group) => {
       const { explicitCode, modelName, date, person, modelQty, txs: groupTxs } = group;
       if (explicitCode && rolledBackOrDeletedCodes.has(explicitCode)) return;
@@ -7151,22 +7242,12 @@ export const storageService = {
           const isExtra = (tx.notes || '').includes('[Tiêu hao thêm]') || (tx.reasonOrPurpose || '').includes('Tiêu hao thêm');
           const expectedTitle = `Model BOM: ${modelName}${isExtra ? ' (Tiêu hao thêm)' : ''}`;
           const txPartLower = tx.partCode.trim().toLowerCase();
+          if (tx.id && queueTxIdSet.has(tx.id)) continue;
 
-          const existingByTx = queue.some(
-            (q) =>
-              q.partCode.trim().toLowerCase() === txPartLower &&
-              (q.transactionId === tx.id ||
-                (Array.isArray(q.transactionIds) && q.transactionIds.includes(tx.id)))
-          );
-          if (existingByTx) continue;
-
-          const existingByGroup = queue.find(
-            (q) =>
-              q.status === 'PENDING_KITTING' &&
-              (q.voucherCode || '').trim().toUpperCase() === targetVoucherCode!.toUpperCase() &&
-              ((q.voucherTitle || '').trim().toLowerCase() === expectedTitle.toLowerCase() || !q.voucherTitle) &&
-              q.partCode.trim().toLowerCase() === txPartLower
-          );
+          const vcUp = targetVoucherCode!.toUpperCase();
+          const fullGroupKey = `${vcUp}__${expectedTitle.toLowerCase()}__${txPartLower}`;
+          const vpKey = `${vcUp}__${txPartLower}`;
+          const existingByGroup = pendingBomByKey.get(fullGroupKey) || pendingBomNoTitleByKey.get(vpKey);
 
           if (existingByGroup) {
             if (!existingVoucher) {
@@ -7177,6 +7258,7 @@ export const storageService = {
               }
               if (tx.id && !existingByGroup.transactionIds.includes(tx.id)) {
                 existingByGroup.transactionIds.push(tx.id);
+                queueTxIdSet.add(tx.id);
               }
               if (tx.locationId && !existingByGroup.sourceBin?.includes(tx.locationId)) {
                 existingByGroup.sourceBin = existingByGroup.sourceBin
@@ -7188,7 +7270,7 @@ export const storageService = {
             continue;
           }
 
-          queue.push({
+          const newItem: KittingQueueItem = {
             id: 'kit-' + (tx.id || String(Date.now())) + '-' + Math.random().toString(36).substring(2, 6),
             transactionId: tx.id,
             transactionIds: tx.id ? [tx.id] : [],
@@ -7205,7 +7287,9 @@ export const storageService = {
             status: 'PENDING_KITTING',
             createdAt: tx.date || date,
             operatorName: tx.person || person,
-          });
+          };
+          queue.push(newItem);
+          indexQueueItem(newItem);
           queueUpdated = true;
           restoredQueueItems++;
         }
@@ -7514,13 +7598,7 @@ export const storageService = {
           if (qty <= 0) continue;
           const pKey = (tx.partCode || '').trim().toLowerCase();
           if (!pKey) continue;
-
-          const existingByTx = queue.some(
-            (q) =>
-              q.partCode.trim().toLowerCase() === pKey &&
-              (q.transactionId === tx.id || (Array.isArray(q.transactionIds) && q.transactionIds.includes(tx.id)))
-          );
-          if (existingByTx) continue;
+          if (tx.id && queueTxIdSet.has(tx.id)) continue;
 
           let gq = groupedForQueue.get(pKey);
           if (!gq) {
@@ -7543,12 +7621,12 @@ export const storageService = {
         }
 
         groupedForQueue.forEach((gq, pKey) => {
-          const existingByVoucherAndPart = queue.find(
+          const vpKey = `${targetVoucherCode!.toUpperCase()}__${pKey}`;
+          const candidates = excelQueueByVoucherPart.get(vpKey) || [];
+          const existingByVoucherAndPart = candidates.find(
             (q) =>
-              (q.voucherCode || '').trim().toUpperCase() === targetVoucherCode!.toUpperCase() &&
-              q.partCode.trim().toLowerCase() === pKey &&
-              (q.status === 'PENDING_KITTING' ||
-                (q.createdAt && !isNaN(gTime) && Math.abs(new Date(q.createdAt).getTime() - gTime) <= 15 * 60 * 1000))
+              q.status === 'PENDING_KITTING' ||
+              (q.createdAt && !isNaN(gTime) && Math.abs(new Date(q.createdAt).getTime() - gTime) <= 15 * 60 * 1000)
           );
 
           if (existingByVoucherAndPart) {
@@ -7562,6 +7640,7 @@ export const storageService = {
               gq.txIds.forEach((tid) => {
                 if (!existingByVoucherAndPart.transactionIds!.includes(tid)) {
                   existingByVoucherAndPart.transactionIds!.push(tid);
+                  queueTxIdSet.add(tid);
                 }
               });
               gq.bins.forEach((b) => {
@@ -7576,7 +7655,7 @@ export const storageService = {
             return;
           }
 
-          queue.unshift({
+          const newItem: KittingQueueItem = {
             id: 'kit-' + (gq.txIds[0] || String(Date.now())) + '-' + Math.random().toString(36).substring(2, 6),
             transactionId: gq.txIds[0] || `tx-${Date.now()}`,
             transactionIds: gq.txIds,
@@ -7593,7 +7672,9 @@ export const storageService = {
             status: 'PENDING_KITTING',
             createdAt: gq.date,
             operatorName: gq.person,
-          });
+          };
+          queue.unshift(newItem);
+          indexQueueItem(newItem);
           queueUpdated = true;
           restoredQueueItems++;
         });
@@ -7633,14 +7714,14 @@ export const storageService = {
     scannedCount: number;
     totalVouchersCount: number;
   }> {
-    const days = options?.daysLimit && options.daysLimit > 0 ? options.daysLimit : 45;
+    const days = options?.daysLimit && options.daysLimit > 0 ? options.daysLimit : KITTING_PENDING_RETENTION_DAYS;
     const cutoffTime = Date.now() - days * 24 * 60 * 60 * 1000;
 
     let txs = this.getTransactions();
     try {
       const recentTxs = await supabaseRelationalStore.selectRecentTransactions(
         new Date(cutoffTime).toISOString(),
-        15000
+        10000
       );
       if (recentTxs && recentTxs.length > 0) {
         const txMap = new Map<string, Transaction>();
@@ -8221,28 +8302,32 @@ export const storageService = {
 
   // --- KITTING SCAN LOGS (Ghi nhận quét bóc tách lên OUTBUFFER - Lưu tối đa 35 ngày) ---
   getKittingScanLogs(): KittingScanLog[] {
-    const raw = safeGetRaw(KITTING_SCAN_LOGS_KEY);
-    if (!raw) return [];
-    try {
-      const logs: KittingScanLog[] = JSON.parse(raw);
-      if (!Array.isArray(logs)) return [];
-
-      const thirtyFiveDaysAgo = new Date();
-      thirtyFiveDaysAgo.setDate(thirtyFiveDaysAgo.getDate() - 35);
-      const cutoffMs = thirtyFiveDaysAgo.getTime();
-
-      const validLogs = logs.filter((log) => {
-        const logTime = new Date(log.timestamp).getTime();
-        return !isNaN(logTime) && logTime >= cutoffMs;
-      });
-
-      if (validLogs.length !== logs.length) {
-        safeSetRaw(KITTING_SCAN_LOGS_KEY, JSON.stringify(validLogs));
+    let logs: KittingScanLog[] | null = null;
+    const cached = getLocalCacheData<KittingScanLog[]>(STORAGE_KEYS.KITTING_SCAN_LOGS).data;
+    if (Array.isArray(cached)) {
+      logs = cached;
+    } else {
+      const raw = safeGetRaw(KITTING_SCAN_LOGS_KEY);
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) logs = parsed;
+        } catch {}
       }
-      return validLogs;
-    } catch {
-      return [];
     }
+    if (!logs) return [];
+
+    const cutoffMs = Date.now() - 35 * 24 * 60 * 60 * 1000;
+    const validLogs = logs.filter((log) => {
+      const logTime = new Date(log.timestamp).getTime();
+      return !isNaN(logTime) && logTime >= cutoffMs;
+    });
+
+    if (validLogs.length !== logs.length) {
+      const existingCache = getLocalCacheData<KittingScanLog[]>(STORAGE_KEYS.KITTING_SCAN_LOGS);
+      setLocalCacheData(STORAGE_KEYS.KITTING_SCAN_LOGS, validLogs, existingCache?.timestamp || undefined);
+    }
+    return validLogs;
   },
 
   addKittingScanLog(log: Omit<KittingScanLog, 'id'>): KittingScanLog {
@@ -8252,7 +8337,7 @@ export const storageService = {
       id: 'scan-' + Date.now() + '-' + Math.random().toString(36).substr(2, 4),
     };
     logs.unshift(newLog);
-    safeSetRaw(KITTING_SCAN_LOGS_KEY, JSON.stringify(logs));
+    setLocalCacheData(STORAGE_KEYS.KITTING_SCAN_LOGS, logs);
     supabaseKeyStore.set(STORAGE_KEYS.KITTING_SCAN_LOGS, logs);
     return newLog;
   },
@@ -8261,7 +8346,7 @@ export const storageService = {
     const logs = this.getKittingScanLogs();
     const filtered = logs.filter((l) => l.id !== id);
     if (filtered.length === logs.length) return false;
-    safeSetRaw(KITTING_SCAN_LOGS_KEY, JSON.stringify(filtered));
+    setLocalCacheData(STORAGE_KEYS.KITTING_SCAN_LOGS, filtered);
     try {
       const ok = await supabaseKeyStore.set(STORAGE_KEYS.KITTING_SCAN_LOGS, filtered);
       return ok;
@@ -8479,6 +8564,8 @@ export const storageService = {
 
   // --- CUSTOM GENERATED CONTAINER TAGS (Lưu vị trí riêng biệt với Thẻ Master Data) ---
   getCustomGeneratedContainerTags(): CustomGeneratedContainerTag[] {
+    const cached = getLocalCacheData<CustomGeneratedContainerTag[]>(STORAGE_KEYS.CUSTOM_GENERATED_CONTAINER_TAGS).data;
+    if (Array.isArray(cached)) return cached;
     const raw = safeGetRaw(CUSTOM_GENERATED_CONTAINER_TAGS_KEY);
     if (!raw) return [];
     try {
@@ -8490,7 +8577,7 @@ export const storageService = {
   },
 
   saveCustomGeneratedContainerTags(tags: CustomGeneratedContainerTag[]): void {
-    safeSetRaw(CUSTOM_GENERATED_CONTAINER_TAGS_KEY, JSON.stringify(tags));
+    setLocalCacheData(STORAGE_KEYS.CUSTOM_GENERATED_CONTAINER_TAGS, tags);
     supabaseKeyStore.set(STORAGE_KEYS.CUSTOM_GENERATED_CONTAINER_TAGS, tags);
   },
 
@@ -8516,6 +8603,9 @@ export const storageService = {
   },
 
   async fetchInitialDataFromCloud(forceFetch: boolean = false): Promise<{ parts: Part[]; transactions: Transaction[] }> {
+    // Nạp nhanh các cache KV lớn từ IndexedDB vào RAM (~20-40ms) và giải phóng localStorage ngay từ đầu
+    await hydrateIdbKvCache();
+
     // Luôn đẩy hết các thay đổi đang chờ trong hàng đợi cục bộ lên Supabase Cloud trước khi kéo dữ liệu về
     // để tránh ghi đè mất dữ liệu vừa thêm/import từ bộ nhớ đệm chưa kịp flush (400ms debounce).
     await flushWriteQueueToSupabase();
@@ -8528,19 +8618,6 @@ export const storageService = {
 
     let parts: Part[] = [];
     let transactions: Transaction[] = [];
-
-    // Nếu không forceFetch và máy đã có dữ liệu local, kiểm tra xem Cloud có cập nhật mới không
-    if (!forceFetch) {
-      const localParts = this.getParts();
-      const localTxs = this.getTransactions();
-      if (localParts && localParts.length > 0 && localTxs && localTxs.length > 0) {
-        const hasUpdates = await this.checkCloudHasUpdates();
-        if (!hasUpdates) {
-          // Cloud không có thay đổi mới -> dùng local data để tiết kiệm tối đa Egress
-          return { parts: localParts, transactions: localTxs };
-        }
-      }
-    }
 
     try {
       // Snapshot local Andon calls & parts before syncing
@@ -8893,22 +8970,33 @@ export const storageService = {
       }
       transactions = inMemoryTransactions;
 
-      // 3.1 Tự động đối soát nhẹ trong RAM để bù phiếu BOM / Excel bị rớt khỏi KV hoặc gộp phiếu trùng mã
+      // 3.1 Tự động đối soát nhanh O(N+M) trong RAM (phạm vi 30 ngày) và tự động xóa đơn chờ bóc tách > 30 ngày
       const kvChangedVouchersOrQueue =
         kvSyncResult.updatedKeys.includes(STORAGE_KEYS.BOM_VOUCHERS) ||
         kvSyncResult.updatedKeys.includes(STORAGE_KEYS.KITTING_QUEUE);
       if (transactions && transactions.length > 0 && (needFullReconcileLedger || newDeltaCount > 0 || kvChangedVouchersOrQueue)) {
         const preVouchersCount = this.getBomExportVouchers().length;
-        const prePendingQueueCount = this.getKittingQueue().filter((q) => q.status === 'PENDING_KITTING').length;
-        const healRes = this.reconcileBomVouchersAndQueueInMemory(transactions, { daysLimit: 45 });
+        const prePendingQueue = this.getKittingQueue().filter((q) => q.status === 'PENDING_KITTING');
+        const pendingCutoff30 = Date.now() - KITTING_PENDING_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+        const hadExpiredOnCloud =
+          prePendingQueue.some((q) => {
+            const qt = new Date(q.createdAt || 0).getTime();
+            return !isNaN(qt) && qt > 0 && qt < pendingCutoff30;
+          }) ||
+          this.getBomExportVouchers().some((v) => {
+            const vt = new Date(v.createdAt || v.dateTime || 0).getTime();
+            return !isNaN(vt) && vt > 0 && vt < pendingCutoff30;
+          });
+
+        const healRes = this.reconcileBomVouchersAndQueueInMemory(transactions, { daysLimit: KITTING_PENDING_RETENTION_DAYS });
         const postPendingQueueCount = healRes.queue.filter((q) => q.status === 'PENDING_KITTING').length;
 
         const safeToPushVouchers =
           healRes.vouchersUpdated &&
-          !(preVouchersCount > 0 && healRes.vouchers.length < preVouchersCount && healRes.cleanedDuplicates === 0);
+          (hadExpiredOnCloud || !(preVouchersCount > 0 && healRes.vouchers.length < preVouchersCount && healRes.cleanedDuplicates === 0));
         const safeToPushQueue =
           healRes.queueUpdated &&
-          !(prePendingQueueCount > 0 && postPendingQueueCount < prePendingQueueCount && healRes.restoredQueueItems === 0 && !healRes.vouchersUpdated);
+          (hadExpiredOnCloud || !(prePendingQueue.length > 0 && postPendingQueueCount < prePendingQueue.length && healRes.restoredQueueItems === 0 && !healRes.vouchersUpdated));
 
         if (safeToPushVouchers || safeToPushQueue) {
           await Promise.all([
@@ -9128,24 +9216,26 @@ export const storageService = {
       console.warn('[Storage Cleanup] Error pruning andon calls:', e);
     }
 
-    // 5. Dọn dẹp Kitting Queue đã hoàn thành (thekho_kitting_queue_v1)
-    // CHÚ Ý: Giữ lại toàn bộ PENDING_KITTING và IN_BUFFER
+    // 5. Dọn dẹp Kitting Queue: TỰ ĐỘNG XÓA đơn PENDING_KITTING quá 30 ngày & IN_BUFFER/DELIVERED quá 35 ngày
+    const pendingCutoffMs = Date.now() - KITTING_PENDING_RETENTION_DAYS * 24 * 60 * 60 * 1000;
     try {
-      const rawQueue = safeGetRaw(KITTING_QUEUE_KEY);
-      if (rawQueue) {
-        const queue: KittingQueueItem[] = JSON.parse(rawQueue);
-        if (Array.isArray(queue)) {
-          const keptQueue = queue.filter((k) => {
-            if (k.status === 'PENDING_KITTING' || k.status === 'IN_BUFFER') {
-              return true;
-            }
-            const time = new Date(k.endTime || k.createdAt).getTime();
-            return !isNaN(time) && time >= cutoffMs;
-          });
-          if (keptQueue.length < queue.length) {
-            prunedKittingQueue = queue.length - keptQueue.length;
-            safeSetRaw(KITTING_QUEUE_KEY, JSON.stringify(keptQueue));
+      const queue = getLocalCacheData<KittingQueueItem[]>(STORAGE_KEYS.KITTING_QUEUE).data || this.getKittingQueue();
+      if (Array.isArray(queue) && queue.length > 0) {
+        const keptQueue = queue.filter((k) => {
+          if (!k) return false;
+          if (k.status === 'PENDING_KITTING') {
+            const time = new Date(k.createdAt || 0).getTime();
+            return isNaN(time) || time <= 0 || time >= pendingCutoffMs;
           }
+          if (k.status === 'IN_BUFFER' || k.status === 'DELIVERED') {
+            const time = new Date(k.endTime || k.createdAt || 0).getTime();
+            return isNaN(time) || time <= 0 || time >= cutoffMs;
+          }
+          return false;
+        });
+        if (keptQueue.length < queue.length) {
+          prunedKittingQueue = queue.length - keptQueue.length;
+          setLocalCacheData(STORAGE_KEYS.KITTING_QUEUE, keptQueue);
         }
       }
     } catch (e) {
@@ -9154,20 +9244,17 @@ export const storageService = {
 
     // 6. Dọn dẹp Lô Thẻ Thùng Container đã nhập hết và cũ (thekho_container_batches_v1)
     try {
-      const rawBatches = safeGetRaw(CONTAINER_BATCHES_KEY);
-      if (rawBatches) {
-        const batches: ContainerBatch[] = JSON.parse(rawBatches);
-        if (Array.isArray(batches)) {
-          const keptBatches = batches.filter((b) => {
-            const isAllUsed = b.items && b.items.length > 0 && b.items.every((item) => item.importedQuantity || item.isUsed);
-            if (!isAllUsed) return true; // Giữ lại nếu chưa nhập hết
-            const time = new Date(b.createdAt || b.contDate).getTime();
-            return !isNaN(time) && time >= cutoffMs;
-          });
-          if (keptBatches.length < batches.length) {
-            prunedContainerBatches = batches.length - keptBatches.length;
-            safeSetRaw(CONTAINER_BATCHES_KEY, JSON.stringify(keptBatches));
-          }
+      const batches = getLocalCacheData<ContainerBatch[]>(STORAGE_KEYS.CONTAINER_BATCHES).data;
+      if (Array.isArray(batches)) {
+        const keptBatches = batches.filter((b) => {
+          const isAllUsed = b.items && b.items.length > 0 && b.items.every((item) => item.importedQuantity || item.isUsed);
+          if (!isAllUsed) return true;
+          const time = new Date(b.createdAt || b.contDate).getTime();
+          return !isNaN(time) && time >= cutoffMs;
+        });
+        if (keptBatches.length < batches.length) {
+          prunedContainerBatches = batches.length - keptBatches.length;
+          setLocalCacheData(STORAGE_KEYS.CONTAINER_BATCHES, keptBatches);
         }
       }
     } catch (e) {
@@ -9176,66 +9263,49 @@ export const storageService = {
 
     // 7. Dọn dẹp Token QR đã quét (thekho_used_qr_tokens_v1)
     try {
-      const rawTokens = safeGetRaw(USED_QR_TOKENS_KEY);
-      if (rawTokens) {
-        const tokens: Record<string, any> = JSON.parse(rawTokens);
-        if (typeof tokens === 'object' && tokens !== null) {
-          const newTokens: Record<string, any> = {};
-          let count = 0;
-          for (const [k, v] of Object.entries(tokens)) {
-            const time = new Date(v?.scannedAt || 0).getTime();
-            if (isNaN(time) || time >= cutoffMs) {
-              newTokens[k] = v;
-            } else {
-              count++;
-            }
+      const tokens = getLocalCacheData<Record<string, any>>(STORAGE_KEYS.USED_QR_TOKENS).data;
+      if (typeof tokens === 'object' && tokens !== null) {
+        const newTokens: Record<string, any> = {};
+        let count = 0;
+        for (const [k, v] of Object.entries(tokens)) {
+          const time = new Date(v?.scannedAt || 0).getTime();
+          if (isNaN(time) || time >= cutoffMs) {
+            newTokens[k] = v;
+          } else {
+            count++;
           }
-          if (count > 0) {
-            prunedTokens = count;
-            safeSetRaw(USED_QR_TOKENS_KEY, JSON.stringify(newTokens));
-          }
+        }
+        if (count > 0) {
+          prunedTokens = count;
+          setLocalCacheData(STORAGE_KEYS.USED_QR_TOKENS, newTokens);
         }
       }
     } catch (e) {
       console.warn('[Storage Cleanup] Error pruning used qr tokens:', e);
     }
 
-    // 8. Dọn dẹp Phiếu Xuất BOM đã hoàn thành cũ (thekho_bom_vouchers_v1)
-    // CHÚ Ý: Tuyệt đối KHÔNG xóa phiếu vẫn còn linh kiện PENDING_KITTING trong hàng chờ bóc tách
+    // 8. Dọn dẹp Phiếu Xuất BOM cũ quá 30 ngày không còn linh kiện PENDING_KITTING
     try {
-      const rawQueueForCheck = safeGetRaw(KITTING_QUEUE_KEY);
+      const qItems = getLocalCacheData<KittingQueueItem[]>(STORAGE_KEYS.KITTING_QUEUE).data || [];
       const activePendingVoucherCodes = new Set<string>();
-      if (rawQueueForCheck) {
-        const qItems: KittingQueueItem[] = JSON.parse(rawQueueForCheck);
-        if (Array.isArray(qItems)) {
-          qItems.forEach((qi) => {
-            if (qi.status === 'PENDING_KITTING' && qi.voucherCode) {
-              activePendingVoucherCodes.add(qi.voucherCode.trim().toUpperCase());
-            }
-          });
+      qItems.forEach((qi) => {
+        if (qi && qi.status === 'PENDING_KITTING' && qi.voucherCode) {
+          activePendingVoucherCodes.add(qi.voucherCode.trim().toUpperCase());
         }
-      }
-      const rawVouchers = safeGetRaw(BOM_VOUCHERS_KEY);
-      if (rawVouchers) {
-        const vouchers: BomExportVoucher[] = JSON.parse(rawVouchers);
-        if (Array.isArray(vouchers)) {
-          const voucherRetentionMs = Math.max(retentionDays, 45) * 24 * 60 * 60 * 1000;
-          const voucherCutoffMs = Date.now() - voucherRetentionMs;
-          const keptVouchers = vouchers.filter((v) => {
-            if (v.status !== 'COMPLETED' && v.status !== 'ROLLED_BACK') {
-              return true;
-            }
-            const vCodeUpper = (v.voucherCode || '').trim().toUpperCase();
-            if (vCodeUpper && activePendingVoucherCodes.has(vCodeUpper)) {
-              return true;
-            }
-            const time = new Date(v.createdAt).getTime();
-            return !isNaN(time) && time >= voucherCutoffMs;
-          });
-          if (keptVouchers.length < vouchers.length) {
-            prunedBomVouchers = vouchers.length - keptVouchers.length;
-            safeSetRaw(BOM_VOUCHERS_KEY, JSON.stringify(keptVouchers));
+      });
+      const vouchers = getLocalCacheData<BomExportVoucher[]>(STORAGE_KEYS.BOM_VOUCHERS).data;
+      if (Array.isArray(vouchers)) {
+        const keptVouchers = vouchers.filter((v) => {
+          const vCodeUpper = (v.voucherCode || '').trim().toUpperCase();
+          if (vCodeUpper && activePendingVoucherCodes.has(vCodeUpper)) {
+            return true;
           }
+          const time = new Date(v.createdAt || v.dateTime || 0).getTime();
+          return isNaN(time) || time <= 0 || time >= pendingCutoffMs;
+        });
+        if (keptVouchers.length < vouchers.length) {
+          prunedBomVouchers = vouchers.length - keptVouchers.length;
+          setLocalCacheData(STORAGE_KEYS.BOM_VOUCHERS, keptVouchers);
         }
       }
     } catch (e) {

@@ -183,9 +183,113 @@ function logSupabaseError(context: string, error: any) {
 export const CACHE_TS_PREFIX = '_thekho_cache_ts_';
 
 import { compressStorageValue, decompressStorageValue } from './storageCompression';
+import { loadAllIdbKvEntries, saveIdbKvEntry, deleteIdbKvEntry } from './kvCacheIdb';
 
-// In-memory KV fallback so QuotaExceededError on localStorage never causes Cloud data to vanish during a session
+// Large KV keys stored in IndexedDB + RAM mirror (eliminates localStorage QuotaExceededError and LZ-String CPU freeze)
+export const IDB_KV_KEYS = new Set<string>([
+  STORAGE_KEYS.KITTING_QUEUE,
+  STORAGE_KEYS.BOM_VOUCHERS,
+  STORAGE_KEYS.MATERIAL_CALLS,
+  STORAGE_KEYS.CUSTOM_GENERATED_CONTAINER_TAGS,
+  STORAGE_KEYS.KITTING_SCAN_LOGS,
+  STORAGE_KEYS.MODEL_BOMS,
+  STORAGE_KEYS.CONTAINER_BATCHES,
+  STORAGE_KEYS.USED_QR_TOKENS,
+]);
+
+export const KITTING_PENDING_RETENTION_DAYS = 30;
+const KITTING_COMPLETED_RETENTION_DAYS = 35;
+
+// In-memory KV fallback & primary RAM mirror so QuotaExceededError on localStorage never causes Cloud data to vanish
 const memoryKvStore = new Map<string, { data: any; timestamp: string }>();
+let idbKvHydrated = false;
+let idbKvHydratePromise: Promise<void> | null = null;
+
+function pruneKittingQueueByRetention(items: any[]): { pruned: any[]; removedCount: number } {
+  const nowMs = Date.now();
+  const pendingCutoffMs = nowMs - KITTING_PENDING_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  const completedCutoffMs = nowMs - KITTING_COMPLETED_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  const pruned: any[] = [];
+  let removedCount = 0;
+
+  for (const item of items) {
+    if (!item) {
+      removedCount++;
+      continue;
+    }
+    if (item.status === 'PENDING_KITTING') {
+      const t = new Date(item.createdAt || item.dateTime || 0).getTime();
+      if (!isNaN(t) && t > 0 && t < pendingCutoffMs) {
+        removedCount++;
+        continue;
+      }
+      pruned.push(item);
+      continue;
+    }
+    if (item.status === 'IN_BUFFER' || item.status === 'DELIVERED') {
+      const t = new Date(item.endTime || item.createdAt || 0).getTime();
+      if (!isNaN(t) && t > 0 && t < completedCutoffMs) {
+        removedCount++;
+        continue;
+      }
+      pruned.push(item);
+      continue;
+    }
+    removedCount++;
+  }
+  return { pruned, removedCount };
+}
+
+/**
+ * Hydrates heavy KV caches from IndexedDB into RAM once per session (~20-40ms).
+ * Also migrates any legacy large copies out of localStorage to keep localStorage tiny (<500KB).
+ */
+export async function hydrateIdbKvCache(): Promise<void> {
+  if (idbKvHydrated) return;
+  if (idbKvHydratePromise) return idbKvHydratePromise;
+
+  idbKvHydratePromise = (async () => {
+    try {
+      const entries = await loadAllIdbKvEntries();
+      for (const entry of entries) {
+        if (!entry || !entry.key) continue;
+        let data = entry.data;
+        if (entry.key === STORAGE_KEYS.KITTING_QUEUE && Array.isArray(data)) {
+          data = pruneKittingQueueByRetention(data).pruned;
+        }
+        memoryKvStore.set(entry.key, { data, timestamp: entry.timestamp || '' });
+      }
+
+      // Migrate any legacy heavy localStorage entries into IDB & free localStorage space immediately
+      for (const key of IDB_KV_KEYS) {
+        try {
+          const raw = localStorage.getItem(key);
+          const ts = localStorage.getItem(`${CACHE_TS_PREFIX}${key}`) || '';
+          if (raw) {
+            if (!memoryKvStore.has(key)) {
+              const decomp = decompressStorageValue(raw);
+              if (decomp) {
+                let parsed = JSON.parse(decomp);
+                if (key === STORAGE_KEYS.KITTING_QUEUE && Array.isArray(parsed)) {
+                  parsed = pruneKittingQueueByRetention(parsed).pruned;
+                }
+                memoryKvStore.set(key, { data: parsed, timestamp: ts });
+                saveIdbKvEntry(key, parsed, ts).catch(() => {});
+              }
+            }
+            // Free localStorage quota immediately once safely mirrored in RAM/IDB
+            localStorage.removeItem(key);
+            localStorage.removeItem(`${CACHE_TS_PREFIX}${key}`);
+          }
+        } catch (_) {}
+      }
+    } finally {
+      idbKvHydrated = true;
+    }
+  })();
+
+  return idbKvHydratePromise;
+}
 
 function safeWriteLocalItem(key: string, value: string): boolean {
   try {
@@ -230,8 +334,15 @@ function safeWriteLocalItem(key: string, value: string): boolean {
   }
 }
 
-// Helper for localStorage cached data
+// Helper for cached KV data (RAM mirror -> IndexedDB for large keys / localStorage for small keys)
 export function getLocalCacheData<T>(key: string): { data: T | null; timestamp: string | null } {
+  const mem = memoryKvStore.get(key);
+  if (mem) {
+    return { data: mem.data as T, timestamp: mem.timestamp || null };
+  }
+  if (IDB_KV_KEYS.has(key) && idbKvHydrated) {
+    return { data: null, timestamp: null };
+  }
   try {
     const ts = localStorage.getItem(`${CACHE_TS_PREFIX}${key}`);
     const rawData = localStorage.getItem(key);
@@ -245,16 +356,8 @@ export function getLocalCacheData<T>(key: string): { data: T | null; timestamp: 
         return { data: parsed, timestamp: ts };
       }
     }
-    const mem = memoryKvStore.get(key);
-    if (mem) {
-      return { data: mem.data as T, timestamp: mem.timestamp };
-    }
     return { data: null, timestamp: ts };
   } catch {
-    const mem = memoryKvStore.get(key);
-    if (mem) {
-      return { data: mem.data as T, timestamp: mem.timestamp };
-    }
     return { data: null, timestamp: null };
   }
 }
@@ -271,19 +374,31 @@ export function setLocalCacheData<T>(key: string, data: T, timestamp?: string): 
     return;
   }
 
-  try {
-    const ts = timestamp || new Date().toISOString();
+  const ts = timestamp || new Date().toISOString();
 
-    // Compact thekho_kitting_queue_v1: only cache active queue items (PENDING_KITTING, IN_BUFFER)
-    if (key === STORAGE_KEYS.KITTING_QUEUE && Array.isArray(data)) {
-      const activeQueue = (data as any[]).filter(
-        (item) => item.status === 'PENDING_KITTING' || item.status === 'IN_BUFFER'
-      );
-      memoryKvStore.set(key, { data: activeQueue, timestamp: ts });
-      const jsonStr = JSON.stringify(activeQueue);
+  const persist = (finalData: any) => {
+    memoryKvStore.set(key, { data: finalData, timestamp: ts });
+    if (IDB_KV_KEYS.has(key)) {
+      saveIdbKvEntry(key, finalData, ts).catch(() => {});
+      try {
+        localStorage.removeItem(key);
+        localStorage.removeItem(`${CACHE_TS_PREFIX}${key}`);
+      } catch (_) {}
+      return;
+    }
+    try {
+      const jsonStr = JSON.stringify(finalData);
       if (safeWriteLocalItem(key, compressStorageValue(jsonStr))) {
         safeWriteLocalItem(`${CACHE_TS_PREFIX}${key}`, ts);
       }
+    } catch (_) {}
+  };
+
+  try {
+    // Compact thekho_kitting_queue_v1: keep PENDING_KITTING (<=30d) and IN_BUFFER / DELIVERED (<=35d)
+    if (key === STORAGE_KEYS.KITTING_QUEUE && Array.isArray(data)) {
+      const { pruned } = pruneKittingQueueByRetention(data as any[]);
+      persist(pruned);
       return;
     }
 
@@ -301,38 +416,40 @@ export function setLocalCacheData<T>(key: string, data: T, timestamp?: string): 
         locations: p.locations || [],
         updatedAt: p.updatedAt,
       }));
-      memoryKvStore.set(key, { data: compactParts, timestamp: ts });
-      const jsonStr = JSON.stringify(compactParts);
-      if (safeWriteLocalItem(key, compressStorageValue(jsonStr))) {
-        safeWriteLocalItem(`${CACHE_TS_PREFIX}${key}`, ts);
-      }
+      persist(compactParts);
       return;
     }
 
     // Material calls: filter incoming items against deleted call IDs and strictly prevent rollbacks from COMPLETED or DELIVERING to CALLING
     if (key === STORAGE_KEYS.MATERIAL_CALLS && Array.isArray(data)) {
       let deletedSet = new Set<string>();
-      try {
-        const rawDel = localStorage.getItem('thekho_deleted_call_ids_v1');
-        if (rawDel) {
-          const decomp = decompressStorageValue(rawDel) || rawDel;
-          const parsed = JSON.parse(decomp);
-          if (Array.isArray(parsed)) deletedSet = new Set(parsed);
-        }
-      } catch (_) {}
+      const memDel = memoryKvStore.get('thekho_deleted_call_ids_v1')?.data;
+      if (Array.isArray(memDel)) {
+        deletedSet = new Set(memDel);
+      } else {
+        try {
+          const rawDel = localStorage.getItem('thekho_deleted_call_ids_v1');
+          if (rawDel) {
+            const decomp = decompressStorageValue(rawDel) || rawDel;
+            const parsed = JSON.parse(decomp);
+            if (Array.isArray(parsed)) deletedSet = new Set(parsed);
+          }
+        } catch (_) {}
+      }
 
       let existingCalls: any[] = [];
-      try {
-        const rawCalls = localStorage.getItem(key);
-        if (rawCalls) {
-          const decomp = decompressStorageValue(rawCalls) || rawCalls;
-          const p = JSON.parse(decomp);
-          if (Array.isArray(p)) existingCalls = p;
-        }
-      } catch (_) {}
-      if (existingCalls.length === 0) {
-        const memCalls = memoryKvStore.get(key)?.data;
-        if (Array.isArray(memCalls)) existingCalls = memCalls;
+      const memCalls = memoryKvStore.get(key)?.data;
+      if (Array.isArray(memCalls)) {
+        existingCalls = memCalls;
+      } else {
+        try {
+          const rawCalls = localStorage.getItem(key);
+          if (rawCalls) {
+            const decomp = decompressStorageValue(rawCalls) || rawCalls;
+            const p = JSON.parse(decomp);
+            if (Array.isArray(p)) existingCalls = p;
+          }
+        } catch (_) {}
       }
 
       const existingMap = new Map<string, any>();
@@ -345,14 +462,12 @@ export function setLocalCacheData<T>(key: string, data: T, timestamp?: string): 
       const statusWeights: Record<string, number> = { COMPLETED: 2, DELIVERING: 1, CALLING: 0 };
       const map = new Map<string, any>();
 
-      // 1. Process all incoming calls from data
       for (const inc of (data as any[])) {
         if (inc && inc.requestId && !deletedSet.has(inc.requestId)) {
           const ex = existingMap.get(inc.requestId);
           if (ex) {
             const wEx = statusWeights[ex.status] ?? 0;
             const wInc = statusWeights[inc.status] ?? 0;
-            // CRITICAL: NEVER rollback DELIVERING or COMPLETED to CALLING!
             const finalStatus = wInc >= wEx ? inc.status : ex.status;
             map.set(inc.requestId, {
               ...ex,
@@ -368,8 +483,6 @@ export function setLocalCacheData<T>(key: string, data: T, timestamp?: string): 
         }
       }
 
-      // 2. CRITICAL FIX: Retain ALL existing local calls that were not in incoming data!
-      // This permanently stops calls waiting in "Đơn yêu cầu đang gọi" from disappearing when another order is accepted or synced!
       for (const ex of existingCalls) {
         if (ex && ex.requestId && !deletedSet.has(ex.requestId) && !map.has(ex.requestId)) {
           map.set(ex.requestId, ex);
@@ -379,27 +492,28 @@ export function setLocalCacheData<T>(key: string, data: T, timestamp?: string): 
       const mergedIncoming = Array.from(map.values()).sort(
         (a, b) => new Date(b.requestedAt || 0).getTime() - new Date(a.requestedAt || 0).getTime()
       );
-      memoryKvStore.set(key, { data: mergedIncoming, timestamp: ts });
-      const jsonStr = JSON.stringify(mergedIncoming);
-      if (safeWriteLocalItem(key, compressStorageValue(jsonStr))) {
-        safeWriteLocalItem(`${CACHE_TS_PREFIX}${key}`, ts);
-      }
+      persist(mergedIncoming);
       return;
     }
 
     // Smart-merge Kitting Scan Logs by id so scans across devices never overwrite each other
     if (key === STORAGE_KEYS.KITTING_SCAN_LOGS && Array.isArray(data)) {
       let existingLogs: any[] = [];
-      try {
-        const rawLogs = localStorage.getItem(key);
-        if (rawLogs) {
-          const decomp = decompressStorageValue(rawLogs) || rawLogs;
-          const p = JSON.parse(decomp);
-          if (Array.isArray(p)) existingLogs = p;
-        }
-      } catch (_) {}
+      const memLogs = memoryKvStore.get(key)?.data;
+      if (Array.isArray(memLogs)) {
+        existingLogs = memLogs;
+      } else {
+        try {
+          const rawLogs = localStorage.getItem(key);
+          if (rawLogs) {
+            const decomp = decompressStorageValue(rawLogs) || rawLogs;
+            const p = JSON.parse(decomp);
+            if (Array.isArray(p)) existingLogs = p;
+          }
+        } catch (_) {}
+      }
 
-      const cutoffMs = Date.now() - 35 * 24 * 60 * 60 * 1000;
+      const cutoffMs = Date.now() - KITTING_COMPLETED_RETENTION_DAYS * 24 * 60 * 60 * 1000;
       const logMap = new Map<string, any>();
 
       for (const item of [...(data as any[]), ...existingLogs]) {
@@ -414,26 +528,21 @@ export function setLocalCacheData<T>(key: string, data: T, timestamp?: string): 
       const mergedLogs = Array.from(logMap.values()).sort(
         (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
       );
-      memoryKvStore.set(key, { data: mergedLogs, timestamp: ts });
-      const jsonStr = JSON.stringify(mergedLogs);
-      if (safeWriteLocalItem(key, compressStorageValue(jsonStr))) {
-        safeWriteLocalItem(`${CACHE_TS_PREFIX}${key}`, ts);
-      }
+      persist(mergedLogs);
       return;
     }
 
-    memoryKvStore.set(key, { data, timestamp: ts });
-    const jsonStr = JSON.stringify(data);
-    if (safeWriteLocalItem(key, compressStorageValue(jsonStr))) {
-      safeWriteLocalItem(`${CACHE_TS_PREFIX}${key}`, ts);
-    }
+    persist(data);
   } catch {
-    // QuotaExceeded or private browsing mode safe fallback (memoryKvStore still updated above if reached)
+    // Safe fallback
   }
 }
 
 export function removeLocalCacheData(key: string): void {
   memoryKvStore.delete(key);
+  if (IDB_KV_KEYS.has(key)) {
+    deleteIdbKvEntry(key).catch(() => {});
+  }
   try {
     localStorage.removeItem(key);
     localStorage.removeItem(`${CACHE_TS_PREFIX}${key}`);
@@ -602,31 +711,68 @@ export const supabaseKeyStore = {
         if (isCacheHit) {
           cachedCount++;
           egressStats.cacheHits++;
-          try {
-            const rawLen = localStorage.getItem(key)?.length || 0;
-            egressStats.estimatedBytesSaved += rawLen * 2;
-          } catch (_) {}
+          if (!IDB_KV_KEYS.has(key)) {
+            try {
+              const rawLen = localStorage.getItem(key)?.length || 0;
+              egressStats.estimatedBytesSaved += rawLen * 2;
+            } catch (_) {}
+          }
         } else {
           changedKeys.push(key);
         }
       }
 
-      // 2. Fetch data ONLY for changed or missing keys
+      // 2. Fetch data ONLY for changed or missing keys (parallel requests for large multi-key downloads)
       let updatedCount = 0;
       const updatedKeys: string[] = [];
       if (changedKeys.length > 0) {
-        const { data: fullDataList, error: dataErr } = await client
-          .from('thekho_app_data')
-          .select('key, data, updated_at')
-          .in('key', changedKeys);
+        const priorityKeys = new Set([
+          STORAGE_KEYS.DELETED_CALL_IDS,
+          STORAGE_KEYS.DELETED_PART_CODES,
+          STORAGE_KEYS.DELETED_BOM_VOUCHER_CODES,
+        ]);
 
-        if (!dataErr && fullDataList) {
-          // Apply deletion-tombstone keys first so dependent merges (e.g. MATERIAL_CALLS) see latest deletions
-          const priorityKeys = new Set([
-            STORAGE_KEYS.DELETED_CALL_IDS,
-            STORAGE_KEYS.DELETED_PART_CODES,
-            STORAGE_KEYS.DELETED_BOM_VOUCHER_CODES,
-          ]);
+        let fullDataList: Array<{ key: string; data: any; updated_at: string }> = [];
+        if (changedKeys.length === 1) {
+          const { data: singleRow, error: dataErr } = await client
+            .from('thekho_app_data')
+            .select('key, data, updated_at')
+            .eq('key', changedKeys[0])
+            .maybeSingle();
+          if (!dataErr && singleRow) {
+            fullDataList = [singleRow as any];
+          }
+        } else {
+          const smallKeys = changedKeys.filter((k) => !IDB_KV_KEYS.has(k));
+          const heavyKeys = changedKeys.filter((k) => IDB_KV_KEYS.has(k));
+
+          const fetches: Promise<Array<{ key: string; data: any; updated_at: string }>>[] = [];
+          if (smallKeys.length > 0) {
+            fetches.push(
+              Promise.resolve(
+                client
+                  .from('thekho_app_data')
+                  .select('key, data, updated_at')
+                  .in('key', smallKeys)
+              ).then((res) => (!res.error && Array.isArray(res.data) ? (res.data as any[]) : []))
+            );
+          }
+          for (const hk of heavyKeys) {
+            fetches.push(
+              Promise.resolve(
+                client
+                  .from('thekho_app_data')
+                  .select('key, data, updated_at')
+                  .eq('key', hk)
+                  .maybeSingle()
+              ).then((res) => (!res.error && res.data ? [res.data as any] : []))
+            );
+          }
+          const settled = await Promise.all(fetches);
+          fullDataList = settled.flat();
+        }
+
+        if (fullDataList.length > 0) {
           const sortedRows = [...fullDataList].sort((a, b) => {
             const pa = priorityKeys.has(a.key) ? 0 : 1;
             const pb = priorityKeys.has(b.key) ? 0 : 1;
@@ -638,10 +784,6 @@ export const supabaseKeyStore = {
             updatedCount++;
             updatedKeys.push(row.key);
             egressStats.cacheMisses++;
-            try {
-              const rawLen = localStorage.getItem(row.key)?.length || 0;
-              egressStats.estimatedBytesDownloaded += rawLen * 2;
-            } catch (_) {}
           }
         }
       }

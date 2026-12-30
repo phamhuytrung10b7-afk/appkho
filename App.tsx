@@ -94,16 +94,6 @@ export default function App() {
   const syncCloudAndState = useCallback(
     async (forceFetch: boolean = false, isInitial: boolean = false) => {
       try {
-        // Trước khi gọi tải toàn bộ data từ Supabase Cloud, kiểm tra xem Cloud có dữ liệu mới không
-        if (!forceFetch && !isInitial) {
-          const hasUpdates = await storageService.checkCloudHasUpdates();
-          lastCloudSyncTimestamp.current = Date.now();
-          if (!hasUpdates) {
-            // Dữ liệu Cloud không thay đổi và forceFetch = false, tiếp tục dùng dữ liệu Local State/LocalStorage mà không tải mới
-            return;
-          }
-        }
-
         const { parts: cloudParts, transactions: cloudTxs } = await storageService.fetchInitialDataFromCloud(forceFetch);
         lastCloudSyncTimestamp.current = Date.now();
         const reconciled = storageService.reconcileAllPartsStock();
